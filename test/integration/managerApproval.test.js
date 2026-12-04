@@ -65,9 +65,12 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
     }
     throw new Error(`timed out waiting for ${label}`);
   }
-  async function site(name, managerId) {
-    const p = await q1('INSERT INTO properties (name, address, manager_id) VALUES ($1, $2, $3) RETURNING id',
-      [`${name} ${run}`, `1 ${name} St, Sydney NSW 2000`, managerId]);
+  const siteManagers = async (propertyId) =>
+    (await q('SELECT user_id FROM property_managers WHERE property_id = $1 ORDER BY user_id', [propertyId])).map((r) => r.user_id);
+  async function site(name, ...managerIds) {
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id',
+      [`${name} ${run}`, `1 ${name} St, Sydney NSW 2000`]);
+    for (const m of managerIds) await q('INSERT INTO property_managers (property_id, user_id) VALUES ($1, $2)', [p.id, m]);
     const job = await q1(`INSERT INTO jobs (property_id, start_date, end_date, gardening_fee)
       VALUES ($1, CURRENT_DATE, CURRENT_DATE + 365, 150) RETURNING id`, [p.id]);
     return { id: p.id, jobId: job.id, name: `${name} ${run}` };
@@ -102,17 +105,31 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
 
   const siteA = await site('Alpha', m1Id);
   const siteB = await site('Bravo', m2Id);
+  const siteAB = await site('Shared', m1Id, m2Id); // two OC managers
 
-  await t.test('staff assign a site OC manager on the Sites page (active managers only)', async () => {
+  await t.test('staff assign one or more OC managers on the Sites page (active managers only)', async () => {
     const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id', [`Charlie ${run}`, '3 Charlie St']);
     let res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
-      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_id: String(m1Id), _csrf: sup.csrf });
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_ids: [String(m1Id), String(m2Id)], _csrf: sup.csrf });
     assert.strictEqual(res.headers.location, '/admin/properties');
-    assert.strictEqual((await q1('SELECT manager_id FROM properties WHERE id = $1', [p.id])).manager_id, m1Id);
+    assert.deepStrictEqual(await siteManagers(p.id), [m1Id, m2Id].sort((a, b) => a - b));
+    // A single ticked box arrives as a plain string, not an array.
     res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
-      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_id: String(gardenerId), _csrf: sup.csrf });
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_ids: String(m1Id), _csrf: sup.csrf });
+    assert.deepStrictEqual(await siteManagers(p.id), [m1Id]);
+    res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_ids: [String(m2Id), String(gardenerId)], _csrf: sup.csrf });
     assert.strictEqual(res.headers.location, '/admin/properties?error=manager', 'a gardener cannot be a site manager');
-    await q('UPDATE properties SET manager_id = NULL WHERE id = $1', [p.id]);
+    assert.deepStrictEqual(await siteManagers(p.id), [m1Id], 'a rejected save changes nothing');
+    // Unticking every box leaves the site with no OC manager.
+    res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', _csrf: sup.csrf });
+    assert.deepStrictEqual(await siteManagers(p.id), []);
+    // Creating a site with two managers.
+    res = await sup.agent.post('/admin/properties').type('form')
+      .send({ name: `Delta ${run}`, address: '4 Delta St', lat: '-33.8', lng: '151.2', manager_ids: [String(m1Id), String(m2Id)], _csrf: sup.csrf });
+    const delta = await q1('SELECT id FROM properties WHERE name = $1', [`Delta ${run}`]);
+    assert.strictEqual((await siteManagers(delta.id)).length, 2);
     const page = await sup.agent.get('/admin/properties');
     assert.strictEqual(page.status, 200);
     assert.match(page.text, /OC manager: Manager 1/);
@@ -194,6 +211,42 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
     assert.strictEqual(res.headers.location, '/invoices?error=notapproved');
   });
 
+  await t.test('a site with two OC managers: both see, are notified about and get the report; either can approve, once', async () => {
+    await q(`INSERT INTO settings (key, value) VALUES ('smtp_host', 'smtp.test'), ('smtp_port', '587'), ('smtp_from_email', 'from@test.example')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    const v = await visitAt(siteAB, 'in_progress', gardenerId);
+    sent.length = 0;
+    await gardener.agent.post(`/visits/${v.id}/timer/stop`).type('form').send({ confirm_photos: 'on', _csrf: gardener.csrf });
+    for (const uid of [m1Id, m2Id]) {
+      const n = await q1("SELECT 1 FROM notifications WHERE user_id = $1 AND visit_id = $2 AND type = 'job_summary'", [uid, v.id]);
+      assert.ok(n, `manager ${uid} is notified`);
+    }
+    const report = await waitFor(() => sent.find((m) => /^Job report/.test(m.subject) && m.subject.includes(siteAB.name)), 'report email');
+    assert.ok(report.to.includes(`mgr1-${run}@mgr-test.dev`) && report.to.includes(`mgr2-${run}@mgr-test.dev`));
+    await q("DELETE FROM settings WHERE key IN ('smtp_host', 'smtp_port', 'smtp_from_email')");
+
+    const m2 = await login(`mgr2-${run}@mgr-test.dev`);
+    for (const m of [m1, m2]) {
+      assert.ok((await m.agent.get('/review')).text.includes(siteAB.name));
+      assert.strictEqual((await m.agent.get(`/review/${v.id}`)).status, 200);
+    }
+
+    sent.length = 0;
+    // Both managers press Approve at the same moment: one approval, one invoice.
+    const [r1, r2] = await Promise.all([
+      m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf }),
+      m2.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m2.csrf }),
+    ]);
+    const locs = [r1.headers.location, r2.headers.location].sort();
+    assert.deepStrictEqual(locs, [`/review/${v.id}?approved=1`, `/review/${v.id}?error=notcompleted`].sort());
+    await waitFor(() => q1("SELECT id FROM invoices WHERE visit_id = $1 AND status = 'sent'", [v.id]), 'invoice');
+    const { c } = await q1("SELECT COUNT(*)::int AS c FROM invoices WHERE visit_id = $1 AND status <> 'void'", [v.id]);
+    assert.strictEqual(c, 1, 'exactly one invoice');
+    assert.strictEqual(sent.filter((m) => /^Invoice /.test(m.subject)).length, 1, 'emailed once');
+    const loser = r1.headers.location.includes('error') ? m1 : m2;
+    assert.match((await loser.agent.get(`/review/${v.id}?error=notcompleted`)).text, /already approved by Manager/);
+  });
+
   let approvedId;
   let invoiceId;
   await t.test('manager approval generates the invoice from the set price and emails it to admin@tocs.co', async () => {
@@ -238,7 +291,8 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
     const res = await admin.agent.post(`/admin/users/${m2Id}/update`).type('form')
       .send({ name: 'Manager 2', email: `mgr2-${run}@mgr-test.dev`, role: 'supervisor', phone: '', _csrf: admin.csrf });
     assert.strictEqual(res.headers.location, '/admin/users?updated=1');
-    assert.strictEqual((await q1('SELECT manager_id FROM properties WHERE id = $1', [siteB.id])).manager_id, null);
+    assert.deepStrictEqual(await siteManagers(siteB.id), []);
+    assert.deepStrictEqual(await siteManagers(siteAB.id), [m1Id], 'manager 1 stays on the shared site');
   });
 
   await t.test('admin can change the invoice recipient without wiping other settings', async () => {

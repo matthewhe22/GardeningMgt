@@ -468,7 +468,7 @@ function ensureCriticalSchema() {
 
 // Bump when SCHEMA or the migrations below change, so existing databases
 // re-run the DDL exactly once instead of on every serverless cold start.
-const SCHEMA_VERSION = '16';
+const SCHEMA_VERSION = '17';
 
 /**
  * Numeric, forward-only comparison of a stored schema_version against this
@@ -568,10 +568,26 @@ async function runMigrations() {
         (role IN ('admin','manager','supervisor','gardener'));
     END IF;
   END $$`);
-  // The OC manager responsible for a site: the only manager who sees, is
-  // notified about and approves that site's job reports.
-  await pool.query('ALTER TABLE properties ADD COLUMN IF NOT EXISTS manager_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
-  await pool.query('CREATE INDEX IF NOT EXISTS idx_properties_manager ON properties (manager_id)');
+  // The OC managers responsible for a site (any number): only they see, are
+  // notified about and approve that site's job reports — any one of them can
+  // approve. Replaces the earlier single properties.manager_id column, whose
+  // assignments are carried over before it's dropped.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS property_managers (
+      property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (property_id, user_id)
+    )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_property_managers_user ON property_managers (user_id)');
+  await pool.query(`DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'properties' AND column_name = 'manager_id') THEN
+      INSERT INTO property_managers (property_id, user_id)
+        SELECT id, manager_id FROM properties WHERE manager_id IS NOT NULL
+        ON CONFLICT DO NOTHING;
+      ALTER TABLE properties DROP COLUMN manager_id;
+    END IF;
+  END $$`);
   await pool.query(`UPDATE visits SET advanced_at = COALESCE(finished_at, now())
     WHERE advanced_at IS NULL AND status IN ('completed','approved','skipped','cancelled')`);
   const { c } = (await pool.query('SELECT COUNT(*)::int AS c FROM users')).rows[0];

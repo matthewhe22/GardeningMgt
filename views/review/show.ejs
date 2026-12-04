@@ -3,12 +3,15 @@
 <h1><%= job.property_name %> <span class="muted">· <%= job.scheduled_date %></span></h1>
 <p class="muted"><%= job.address %> · Gardener: <%= job.gardener_name || 'Unassigned' %>
   <% if (job.finished_at) { %> · Completed <%= fmtDateTime(job.finished_at) %><% } %>
-  <% if (job.duration_minutes != null) { %> · <%= job.duration_minutes %> min on site<% } %></p>
+  <% if (job.duration_minutes != null) { %> · <%= job.duration_minutes %> min on site<% } %>
+  <% if (job.manager_names.length > 1) { %><br>OC managers for this site: <%= job.manager_names.join(', ') %> — any one of you can approve.<% } %></p>
 
 <% if (approvedNow) { %>
   <p class="alert alert-ok">Approved. The invoice is being generated and sent.</p>
 <% } else if (flash === 'notready') { %>
   <p class="alert alert-error">⚠ This report isn't complete: some scope items are unticked without a comment, or there are no photos. Tick “Approve anyway” to approve it regardless.</p>
+<% } else if (flash === 'notcompleted' && job.status === 'approved') { %>
+  <p class="alert alert-ok">This job was already approved by <%= job.approved_by_name || 'another manager' %> — nothing more to do.</p>
 <% } else if (flash === 'notcompleted') { %>
   <p class="alert alert-error">⚠ Only a completed job can be approved.</p>
 <% } else if (flash === 'invoiced') { %>

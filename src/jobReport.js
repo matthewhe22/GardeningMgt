@@ -1,7 +1,7 @@
 /**
  * Email the job completion report to the reviewers who have job report
- * emails turned on: every active admin, plus the OC manager assigned to the
- * job's site (managers never get reports for other sites).
+ * emails turned on: every active admin, plus every OC manager assigned to
+ * the job's site (managers never get reports for other sites).
  *
  * Each email has an HTML summary (scope of duties with tick / comment / photo
  * count, plus a link to the online report) and the full self-contained report
@@ -73,8 +73,8 @@ async function emailJobReport(visitId, baseUrl = '') {
     if (!useSmtp && !emailConfigured()) return 0;
     const admins = (await q(`
       SELECT u.email FROM users u
-      WHERE u.active AND u.receive_job_reports AND (u.role = 'admin' OR (u.role = 'manager' AND u.id = (
-        SELECT p.manager_id FROM visits v JOIN properties p ON p.id = v.property_id WHERE v.id = $1)))
+      WHERE u.active AND u.receive_job_reports AND (u.role = 'admin' OR (u.role = 'manager' AND u.id IN (
+        SELECT pm.user_id FROM visits v JOIN property_managers pm ON pm.property_id = v.property_id WHERE v.id = $1)))
       ORDER BY u.id`, [visitId]))
       .filter((a) => deliverable(a.email));
     if (!admins.length) return 0;

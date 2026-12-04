@@ -29,12 +29,15 @@ const LONG_RUNNING_MS = 4 * 60 * 60 * 1000; // 4 hours
 function getVisit(id) {
   return q1(`
     SELECT v.*, p.name AS property_name, p.address, p.lat, p.lng, u.name AS gardener_name,
-           ap.name AS approved_by_name, p.manager_id, m.name AS manager_name
+           ap.name AS approved_by_name,
+           -- the site's OC managers (any of them may approve)
+           ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id ORDER BY pm.user_id) AS manager_ids,
+           (SELECT string_agg(m.name, ', ' ORDER BY m.name) FROM property_managers pm
+              JOIN users m ON m.id = pm.user_id WHERE pm.property_id = p.id) AS manager_names
     FROM visits v
     JOIN properties p ON p.id = v.property_id
     LEFT JOIN users u ON u.id = v.gardener_id
     LEFT JOIN users ap ON ap.id = v.approved_by
-    LEFT JOIN users m ON m.id = p.manager_id
     WHERE v.id = $1`, [Number(id) || 0]);
 }
 
@@ -346,7 +349,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     title: `Visit #${visit.id} — ${visit.property_name}`,
     visit, tasks, photos, comments, photosByComment, invoice, gardeners, gpsPoints, job, nextVisit,
     checks, totalPhotos, isResolved, locked: LOCKED.includes(visit.status),
-    canApprove: canApproveSite(req.user, visit.manager_id),
+    canApprove: canApproveSite(req.user, visit.manager_ids),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
     longRunning,
@@ -570,8 +573,8 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
     pool.query(`
       INSERT INTO notifications (user_id, visit_id, type, message)
       SELECT id, $1, 'job_summary', $2 FROM users
-      WHERE active AND (role IN ('admin','supervisor') OR (role = 'manager' AND id = $3))`,
-      [visit.id, summary, visit.manager_id]),
+      WHERE active AND (role IN ('admin','supervisor') OR (role = 'manager' AND id = ANY($3::int[])))`,
+      [visit.id, summary, visit.manager_ids]),
     advanceRecurringJob(visit, req.user.id, true),
   ]);
   // Archive report + photos to OneDrive in the background (best-effort) so the
@@ -579,7 +582,7 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
   // report render + sequential Graph uploads.
   runInBackground(() => archiveToOneDrive(visit.id), `onedrive archive #${visit.id}`);
   // No invoice yet: it's generated when a manager/admin approves the report.
-  // Email the job report (scope items + photos) to the admins and this site's OC manager.
+  // Email the job report (scope items + photos) to the admins and this site's OC managers.
   const baseUrl = baseUrlFrom(req);
   runInBackground(() => emailJobReport(visit.id, baseUrl), `report email #${visit.id}`);
   res.redirect(`/visits/${visit.id}`);
@@ -589,7 +592,7 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
 // Also viewable by the site's OC manager, who reviews it.
 router.get('/:id/report', asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit || !(canSeeVisit(req.user, visit) || canApproveSite(req.user, visit.manager_id))) {
+  if (!visit || !(canSeeVisit(req.user, visit) || canApproveSite(req.user, visit.manager_ids))) {
     return res.status(404).render('error', { title: 'Not found', message: 'Report not found.' });
   }
   const data = await loadReportData(visit.id);
@@ -734,7 +737,7 @@ function reviewBack(req, visit, query = '') {
 // in the background.
 router.post('/:id/approve', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit || !canApproveSite(req.user, visit.manager_id)) {
+  if (!visit || !canApproveSite(req.user, visit.manager_ids)) {
     return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
   }
   if (req.body.force !== '1') {
@@ -773,7 +776,7 @@ router.post('/:id/report/email', requireRole('supervisor'), asyncHandler(async (
 // billed, and re-approving it would leave two invoices in circulation.
 router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit || !canApproveSite(req.user, visit.manager_id)) {
+  if (!visit || !canApproveSite(req.user, visit.manager_ids)) {
     return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
   }
   const live = await q1("SELECT id FROM invoices WHERE visit_id = $1 AND status <> 'void' LIMIT 1", [visit.id]);

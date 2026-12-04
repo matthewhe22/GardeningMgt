@@ -16,7 +16,7 @@ router.get('/:id/pdf', asyncHandler(async (req, res, next) => {
   if (!isManager(req.user)) return next();
   const own = await q1(`
     SELECT 1 FROM invoices inv JOIN visits v ON v.id = inv.visit_id JOIN properties p ON p.id = v.property_id
-    WHERE inv.id = $1 AND p.manager_id = $2`, [Number(req.params.id) || 0, req.user.id]);
+    WHERE inv.id = $1 AND EXISTS (SELECT 1 FROM property_managers pm WHERE pm.property_id = p.id AND pm.user_id = $2)`, [Number(req.params.id) || 0, req.user.id]);
   if (!own) return res.status(404).render('error', { title: 'Not found', message: 'Invoice not found.' });
   return sendInvoicePdf(req, res);
 }));

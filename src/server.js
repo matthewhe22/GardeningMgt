@@ -181,8 +181,8 @@ app.use(csrfProtection);
 function photoAllowed(u, photo) {
   if (isManager(u)) {
     return photo.library_scope_id != null
-      || (photo.visit_manager_id != null && photo.visit_manager_id === u.id)
-      || (photo.scope_manager_id != null && photo.scope_manager_id === u.id);
+      || (photo.visit_manager_ids || []).includes(u.id)
+      || (photo.scope_manager_ids || []).includes(u.id);
   }
   return isStaff(u) || photo.shared || photo.uploaded_by === u.id
     || photo.gardener_id === u.id || photo.issue_id != null
@@ -190,15 +190,15 @@ function photoAllowed(u, photo) {
     || photo.job_scope_id != null || photo.library_scope_id != null;
 }
 
-// The OC manager of the site a photo belongs to — via its visit, or via the
+// The OC managers of the site a photo belongs to — via its visit, or via the
 // site's scope item for a standard (reference) photo.
-const PHOTO_MANAGER_COLUMNS = 'vp.manager_id AS visit_manager_id, sp.manager_id AS scope_manager_id';
+const PHOTO_MANAGER_COLUMNS = `
+  ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = v.property_id) AS visit_manager_ids,
+  ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = sj.property_id) AS scope_manager_ids`;
 const PHOTO_MANAGER_JOINS = `
   LEFT JOIN visits v ON v.id = ph.visit_id
-  LEFT JOIN properties vp ON vp.id = v.property_id
   LEFT JOIN job_scopes js ON js.id = ph.job_scope_id
-  LEFT JOIN jobs sj ON sj.id = js.job_id
-  LEFT JOIN properties sp ON sp.id = sj.property_id`;
+  LEFT JOIN jobs sj ON sj.id = js.job_id`;
 
 app.get('/uploads/:filename', requireLogin, asyncHandler(async (req, res) => {
   const photo = await q1(`

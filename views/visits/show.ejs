@@ -103,7 +103,7 @@
         <input type="hidden" name="next" value="review">
         <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
         <button class="btn btn-primary">✔ Approve &amp; invoice</button></form>
-      <% } else { %><span class="muted"><%= visit.manager_name ? `${visit.manager_name} (OC manager for this site)` : 'An admin' %> approves this job.</span><% } %>
+      <% } else { %><span class="muted"><%= visit.manager_names ? `${visit.manager_names} (OC manager${visit.manager_ids.length > 1 ? 's — any one' : ''} for this site)` : 'An admin' %> approves this job.</span><% } %>
       <a class="btn" href="/visits/<%= visit.id %>/report" target="_blank">📄 Full report</a>
       <form method="post" action="/visits/<%= visit.id %>/report/email" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
         <button class="btn">📧 Email report to reviewers</button></form>

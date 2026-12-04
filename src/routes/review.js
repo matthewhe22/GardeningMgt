@@ -2,7 +2,8 @@
  * Job report review for OC managers.
  *
  * An OC manager only ever sees the sites assigned to them on the Properties
- * page (properties.manager_id): the completed jobs awaiting their approval,
+ * page (property_managers — a site may have several OC managers, and any of
+ * them can approve): the completed jobs awaiting their approval,
  * the ones they've approved (with the invoice that approval generated), and
  * each job's full report. Approving / withdrawing goes through the shared
  * POST /visits/:id/approve|unapprove routes, which re-check the site.
@@ -22,7 +23,7 @@ router.use(requireRole('manager'));
 function siteScope(user, args) {
   if (!isManager(user)) return '';
   args.push(user.id);
-  return `AND p.manager_id = $${args.length}`;
+  return `AND EXISTS (SELECT 1 FROM property_managers pm WHERE pm.property_id = p.id AND pm.user_id = $${args.length})`;
 }
 
 const JOB_COLUMNS = `
@@ -57,7 +58,8 @@ router.get('/', asyncHandler(async (req, res) => {
        ORDER BY v.approved_at DESC NULLS LAST LIMIT 30`, approvedArgs),
     q(`SELECT p.id, p.name, p.address,
          (SELECT COUNT(*)::int FROM visits v WHERE v.property_id = p.id AND v.status = 'completed') AS awaiting
-       FROM properties p WHERE ${isManager(req.user) ? '' : 'p.manager_id IS NOT NULL AND '}true ${sitesScope}
+       FROM properties p
+       WHERE ${isManager(req.user) ? '' : 'EXISTS (SELECT 1 FROM property_managers pm WHERE pm.property_id = p.id) AND '}true ${sitesScope}
        ORDER BY p.name`, sitesArgs),
   ]);
   res.render('review/index', { title: 'Job reports to review', awaiting, approved, sites });
@@ -65,9 +67,13 @@ router.get('/', asyncHandler(async (req, res) => {
 
 router.get('/:id', asyncHandler(async (req, res) => {
   const args = [Number(req.params.id) || 0];
-  const job = await q1(`SELECT ${JOB_COLUMNS}, p.manager_id ${JOB_JOINS} WHERE v.id = $1`, args);
+  const job = await q1(`SELECT ${JOB_COLUMNS},
+      ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id) AS manager_ids,
+      ARRAY(SELECT m.name FROM property_managers pm JOIN users m ON m.id = pm.user_id
+            WHERE pm.property_id = p.id ORDER BY m.name) AS manager_names
+    ${JOB_JOINS} WHERE v.id = $1`, args);
   // 404 (not 403) for another manager's site, so job ids don't leak.
-  if (!job || !canApproveSite(req.user, job.manager_id)) {
+  if (!job || !canApproveSite(req.user, job.manager_ids)) {
     return res.status(404).render('error', { title: 'Not found', message: 'Job report not found.' });
   }
   // Shown inline rather than framing /visits/:id/report: every page is sent

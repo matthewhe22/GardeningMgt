@@ -77,22 +77,39 @@ router.get('/reminders', requireRole('supervisor'), asyncHandler(async (req, res
 
 // --- Properties / sites: supervisors and admins ---
 
-// The OC manager for a site: an active manager account, or none. A site's
-// current manager stays valid even if since disabled, so editing another
-// field doesn't silently unassign them (same rule as a visit's gardener).
-async function parseManagerId(raw, currentId = null) {
-  const id = Number(raw);
-  if (!raw || !Number.isInteger(id)) return { ok: true, id: null };
-  if (currentId != null && id === currentId) return { ok: true, id };
-  const m = await q1("SELECT id FROM users WHERE id = $1 AND role = 'manager' AND active", [id]);
-  return m ? { ok: true, id: m.id } : { ok: false };
+// A site's OC managers (zero or more ticked checkboxes, any of whom can
+// approve): each must be an active manager account. A site's current
+// managers stay valid even if since disabled, so editing another field
+// doesn't silently unassign them (same rule as a visit's gardener).
+async function parseManagerIds(raw, currentIds = []) {
+  const list = (Array.isArray(raw) ? raw : (raw ? [raw] : [])).map(Number);
+  if (list.some((id) => !Number.isInteger(id) || id <= 0)) return { ok: false };
+  const ids = [...new Set(list)];
+  const toCheck = ids.filter((id) => !currentIds.includes(id));
+  if (toCheck.length) {
+    const found = await q("SELECT id FROM users WHERE id = ANY($1) AND role = 'manager' AND active", [toCheck]);
+    if (found.length !== toCheck.length) return { ok: false };
+  }
+  return { ok: true, ids };
+}
+
+// Replace a site's OC managers with `ids`, inside the caller's transaction.
+async function setSiteManagers(tx, propertyId, ids) {
+  await tx.q('DELETE FROM property_managers WHERE property_id = $1 AND NOT (user_id = ANY($2::int[]))', [propertyId, ids]);
+  if (ids.length) {
+    await tx.q(`INSERT INTO property_managers (property_id, user_id)
+      SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`, [propertyId, ids]);
+  }
 }
 
 router.get('/properties', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const [properties, managers] = await Promise.all([
-    q(`SELECT p.*, m.name AS manager_name, m.active AS manager_active
-       FROM properties p LEFT JOIN users m ON m.id = p.manager_id ORDER BY p.name`),
-    q("SELECT id, name FROM users WHERE role = 'manager' AND active ORDER BY name"),
+    q(`SELECT p.*,
+         ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id) AS manager_ids,
+         COALESCE((SELECT json_agg(json_build_object('id', m.id, 'name', m.name, 'active', m.active) ORDER BY m.name)
+           FROM property_managers pm JOIN users m ON m.id = pm.user_id WHERE pm.property_id = p.id), '[]') AS site_managers
+       FROM properties p ORDER BY p.name`),
+    q("SELECT id, name, email FROM users WHERE role = 'manager' AND active ORDER BY name, email"),
   ]);
   const missingCoords = properties.filter((p) => p.lat == null || p.lng == null).length;
   res.render('admin/properties', {
@@ -106,8 +123,8 @@ router.post('/properties', requireRole('supervisor'), asyncHandler(async (req, r
   const { name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
     billing_name, billing_address, billing_email } = req.body;
   if (!(name || '').trim() || !(address || '').trim()) return res.redirect('/admin/properties');
-  const manager = await parseManagerId(req.body.manager_id);
-  if (!manager.ok) return res.redirect('/admin/properties?error=manager');
+  const managers = await parseManagerIds(req.body.manager_ids);
+  if (!managers.ok) return res.redirect('/admin/properties?error=manager');
   // Coordinates power route optimization. If they weren't entered, derive them
   // from the address automatically (best-effort — a save never fails on this).
   let latN = lat ? Number(lat) : null;
@@ -121,13 +138,17 @@ router.post('/properties', requireRole('supervisor'), asyncHandler(async (req, r
   // gst_applicable defaults true (the common case); unchecked checkboxes
   // aren't sent by the browser at all, so its absence means "off".
   const gstApplicable = req.body.gst_applicable === 'on';
-  const { id } = await q1(`
-    INSERT INTO properties (name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
-      billing_name, billing_address, billing_email, gst_applicable, manager_id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+  const id = await withTransaction(async (tx) => {
+    const row = await tx.q1(`
+      INSERT INTO properties (name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
+        billing_name, billing_address, billing_email, gst_applicable)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
     [name.trim(), address.trim(), contact_name || null, contact_phone || null, contact_email || null,
       latN, lngN, lots ? Math.round(Number(lots)) : null, notes || null,
-      billing_name || null, billing_address || null, billing_email || null, gstApplicable, manager.id]);
+      billing_name || null, billing_address || null, billing_email || null, gstApplicable]);
+    await setSiteManagers(tx, row.id, managers.ids);
+    return row.id;
+  });
   await logActivity(req.user.id, 'property.create', 'property', id, `Added site "${name.trim()}"`);
   res.redirect('/admin/properties');
 }));
@@ -204,10 +225,12 @@ router.post('/properties/import', requireRole('supervisor'),
 // ticked, or whenever latitude/longitude are left blank.
 router.post('/properties/:id/update', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const existing = await q1('SELECT id, address, manager_id FROM properties WHERE id = $1', [id]);
+  const existing = await q1(`SELECT id, address,
+      ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = properties.id ORDER BY pm.user_id) AS manager_ids
+    FROM properties WHERE id = $1`, [id]);
   if (!existing) return res.redirect('/admin/properties');
-  const manager = await parseManagerId(req.body.manager_id, existing.manager_id);
-  if (!manager.ok) return res.redirect('/admin/properties?error=manager');
+  const managers = await parseManagerIds(req.body.manager_ids, existing.manager_ids);
+  if (!managers.ok) return res.redirect('/admin/properties?error=manager');
   const { name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
     billing_name, billing_address, billing_email } = req.body;
   if (!(name || '').trim() || !(address || '').trim()) return res.redirect('/admin/properties');
@@ -225,19 +248,22 @@ router.post('/properties/:id/update', requireRole('supervisor'), asyncHandler(as
   // stale match can never send a report to the wrong building's owners — the
   // next send re-resolves (and re-confirms) against the new address.
   const addressChanged = (existing.address || '').trim() !== address.trim();
-  await q(`
-    UPDATE properties SET name = $1, address = $2, contact_name = $3, contact_phone = $4,
-      contact_email = $5, lat = $6, lng = $7, lots = $8, notes = $9,
-      billing_name = $10, billing_address = $11, billing_email = $12, gst_applicable = $13,
-      piq_building_id = CASE WHEN $14 THEN NULL ELSE piq_building_id END,
-      manager_id = $16
-    WHERE id = $15`,
+  await withTransaction(async (tx) => {
+    await tx.q(`
+      UPDATE properties SET name = $1, address = $2, contact_name = $3, contact_phone = $4,
+        contact_email = $5, lat = $6, lng = $7, lots = $8, notes = $9,
+        billing_name = $10, billing_address = $11, billing_email = $12, gst_applicable = $13,
+        piq_building_id = CASE WHEN $14 THEN NULL ELSE piq_building_id END
+      WHERE id = $15`,
     [name.trim(), address.trim(), contact_name || null, contact_phone || null, contact_email || null,
       latN, lngN, lots ? Math.round(Number(lots)) : null, notes || null,
       billing_name || null, billing_address || null, billing_email || null, gstApplicable,
-      addressChanged, id, manager.id]);
+      addressChanged, id]);
+    await setSiteManagers(tx, id, managers.ids);
+  });
+  const managersChanged = [...managers.ids].sort((a, b) => a - b).join() !== existing.manager_ids.join();
   await logActivity(req.user.id, 'property.update', 'property', id, `Updated site "${name.trim()}"`
-    + (manager.id !== existing.manager_id ? ' (OC manager changed)' : ''));
+    + (managersChanged ? ' (OC managers changed)' : ''));
   res.redirect('/admin/properties');
 }));
 
@@ -246,7 +272,7 @@ router.post('/properties/:id/update', requireRole('supervisor'), asyncHandler(as
 router.get('/users', requireRole(), asyncHandler(async (req, res) => {
   const users = await q(
     `SELECT u.id, u.name, u.email, u.role, u.phone, u.active, u.last_login_at, u.created_at, u.receive_job_reports,
-       (SELECT COUNT(*)::int FROM properties p WHERE p.manager_id = u.id) AS managed_sites
+       (SELECT COUNT(*)::int FROM property_managers pm WHERE pm.user_id = u.id) AS managed_sites
      FROM users u ORDER BY u.role, u.name`);
   res.render('admin/users', {
     title: 'Users', users,
@@ -301,7 +327,7 @@ router.post('/users/:id/update', requireRole(), asyncHandler(async (req, res) =>
     // No longer a manager: release their sites so they show as unassigned
     // (admins approve those until a new OC manager is set).
     if (existing.role === 'manager' && role !== 'manager') {
-      await q('UPDATE properties SET manager_id = NULL WHERE manager_id = $1', [id]);
+      await q('DELETE FROM property_managers WHERE user_id = $1', [id]);
     }
   } catch (e) {
     if (e.code === '23505') return res.redirect('/admin/users?error=dupemail'); // unique_violation

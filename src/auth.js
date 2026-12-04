@@ -25,8 +25,9 @@ function requireLogin(req, res, next) {
 //   gardener   — does the jobs assigned to them.
 //   manager    — an OC (owners corporation) manager: a reviewer, not staff.
 //                Sees ONLY the job reports for the sites assigned to them
-//                (properties.manager_id) and approves them, which generates
-//                the invoice. No access to the rest of the app.
+//                (property_managers — a site can have several managers, and
+//                any one of them can approve) and approves them, which
+//                generates the invoice. No access to the rest of the app.
 const ROLES = ['admin', 'manager', 'supervisor', 'gardener'];
 
 /** Whether `role` meets any of `roles` (admin always does). */
@@ -47,12 +48,14 @@ const isStaff = (user) => hasRole(user.role, ['supervisor']);
 const isManager = (user) => !!user && user.role === 'manager';
 
 /**
- * Whether `user` may review/approve a job at a site whose manager is
- * `siteManagerId`: any admin, or the manager assigned to that site.
+ * Whether `user` may review/approve a job at a site whose OC managers are
+ * `siteManagerIds` (array of user ids): any admin, or any one of the site's
+ * managers.
  */
-function canApproveSite(user, siteManagerId) {
+function canApproveSite(user, siteManagerIds) {
   if (!user) return false;
-  return user.role === 'admin' || (user.role === 'manager' && siteManagerId != null && siteManagerId === user.id);
+  return user.role === 'admin'
+    || (user.role === 'manager' && Array.isArray(siteManagerIds) && siteManagerIds.includes(user.id));
 }
 
 /** Keep managers out of a whole section of the app (they only use /review). */
