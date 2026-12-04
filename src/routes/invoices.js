@@ -1,6 +1,6 @@
 const express = require('express');
 const { q, q1 } = require('../db');
-const { requireRole } = require('../auth');
+const { requireRole, isManager } = require('../auth');
 const { logActivity } = require('../activity');
 const { asyncHandler } = require('../asyncHandler');
 const { pageParam, paginate } = require('../pagination');
@@ -10,7 +10,18 @@ const { createInvoiceForVisit, invoiceWithItems, invoiceRecipient, emailInvoice 
 
 const router = express.Router();
 
-// Invoicing is staff-only.
+// An OC manager may download the PDF of an invoice their approval generated
+// for one of their own sites — nothing else under /invoices.
+router.get('/:id/pdf', asyncHandler(async (req, res, next) => {
+  if (!isManager(req.user)) return next();
+  const own = await q1(`
+    SELECT 1 FROM invoices inv JOIN visits v ON v.id = inv.visit_id JOIN properties p ON p.id = v.property_id
+    WHERE inv.id = $1 AND p.manager_id = $2`, [Number(req.params.id) || 0, req.user.id]);
+  if (!own) return res.status(404).render('error', { title: 'Not found', message: 'Invoice not found.' });
+  return sendInvoicePdf(req, res);
+}));
+
+// Everything else about invoicing is staff-only.
 router.use(requireRole('supervisor'));
 
 router.get('/', asyncHandler(async (req, res) => {
@@ -66,7 +77,9 @@ router.post('/:id/email', asyncHandler(async (req, res) => {
 
 // PDF export — same gating as this whole router (staff-only), following the
 // job-report PDF's approach (src/report.js, served from GET /visits/:id/report).
-router.get('/:id/pdf', asyncHandler(async (req, res) => {
+router.get('/:id/pdf', asyncHandler(sendInvoicePdf));
+
+async function sendInvoicePdf(req, res) {
   const invoice = await invoiceWithItems(req.params.id);
   if (!invoice) return res.status(404).render('error', { title: 'Not found', message: 'Invoice not found.' });
   const business = await getSettings(INVOICE_SETTING_KEYS);
@@ -74,7 +87,7 @@ router.get('/:id/pdf', asyncHandler(async (req, res) => {
   res.set('Content-Type', 'application/pdf');
   res.set('Content-Disposition', `attachment; filename="${invoice.number}.pdf"`);
   res.send(pdf);
-}));
+}
 
 // Delete an empty draft — the one case where burning the invoice number
 // with "void" is overkill (e.g. created by mistake, never had a line added).

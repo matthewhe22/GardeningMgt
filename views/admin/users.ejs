@@ -1,7 +1,7 @@
 <%- include('../partials/header') %>
 <h1>Users</h1>
 <p class="muted">Roles: <strong>Gardener</strong> does the jobs · <strong>Supervisor</strong> schedules and manages jobs and sites ·
-  <strong>Manager</strong> also reviews completed job reports and approves them, which generates and sends the invoice ·
+  <strong>Manager</strong> (OC manager) sees only the sites assigned to them on the Sites page, and reviews and approves their job reports, which generates and sends the invoice ·
   <strong>Admin</strong> can do everything, including users, prices and settings.</p>
 
 <% if (locals.created) { %><p class="alert alert-ok">User created.</p><% } %>
@@ -26,7 +26,7 @@
       <select name="role">
         <option value="gardener">Gardener</option>
         <option value="supervisor">Supervisor</option>
-        <option value="manager">Manager — reviews &amp; approves job reports</option>
+        <option value="manager">Manager — reviews &amp; approves job reports for their sites</option>
         <option value="admin">Admin</option>
       </select>
     </label>
@@ -42,7 +42,8 @@
     <tr>
       <td class="stack-main"><strong><%= u.name %></strong></td>
       <td class="muted" data-label="Email"><%= u.email %></td>
-      <td data-label="Role"><span class="tag tag-<%= u.role %>"><%= u.role %></span></td>
+      <td data-label="Role"><span class="tag tag-<%= u.role %>"><%= u.role %></span>
+        <% if (u.role === 'manager') { %><br><a class="muted" href="/admin/properties"><%= u.managed_sites %> site<%= u.managed_sites === 1 ? '' : 's' %></a><% } %></td>
       <td class="muted" data-label="Phone"><%= u.phone || '' %></td>
       <td class="muted" data-label="Last login"><%= u.last_login_at ? fmtDateTime(u.last_login_at) : 'Never' %></td>
       <td data-label="Status"><%= u.active ? 'active' : 'disabled' %></td>

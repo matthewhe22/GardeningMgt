@@ -1,0 +1,109 @@
+<%- include('../partials/header') %>
+<p><a href="/review">← All job reports</a></p>
+<h1><%= job.property_name %> <span class="muted">· <%= job.scheduled_date %></span></h1>
+<p class="muted"><%= job.address %> · Gardener: <%= job.gardener_name || 'Unassigned' %>
+  <% if (job.finished_at) { %> · Completed <%= fmtDateTime(job.finished_at) %><% } %>
+  <% if (job.duration_minutes != null) { %> · <%= job.duration_minutes %> min on site<% } %></p>
+
+<% if (approvedNow) { %>
+  <p class="alert alert-ok">Approved. The invoice is being generated and sent.</p>
+<% } else if (flash === 'notready') { %>
+  <p class="alert alert-error">⚠ This report isn't complete: some scope items are unticked without a comment, or there are no photos. Tick “Approve anyway” to approve it regardless.</p>
+<% } else if (flash === 'notcompleted') { %>
+  <p class="alert alert-error">⚠ Only a completed job can be approved.</p>
+<% } else if (flash === 'invoiced') { %>
+  <p class="alert alert-error">⚠ This job has already been invoiced (<%= job.invoice_number %>). Ask the office to void the invoice first, then withdraw the approval.</p>
+<% } %>
+
+<div class="card review-card <%= job.status === 'approved' ? 'is-approved' : '' %>">
+  <% if (job.status === 'approved') { %>
+    <h2>💰 Approved</h2>
+    <p>By <strong><%= job.approved_by_name || 'a manager' %></strong> on <%= fmtDateTime(job.approved_at) %>.
+      <% if (job.invoice_id && job.invoice_status !== 'void') { %>
+        Invoice <strong><%= job.invoice_number %></strong> (<%= job.invoice_status %>) —
+        <a href="/invoices/<%= job.invoice_id %>/pdf">download PDF</a>.
+      <% } else { %>The invoice is being generated — refresh in a moment.<% } %></p>
+    <form method="post" action="/visits/<%= job.id %>/unapprove" class="inline" data-confirm="Withdraw your approval? The job goes back to awaiting review."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+      <button class="link-btn">Withdraw approval</button></form>
+  <% } else if (job.status === 'completed') { %>
+    <h2>🔎 Review this job</h2>
+    <p><% if (checks.length) { %>Scope: <strong><%= checks.filter(c => c.done).length %>/<%= checks.length %></strong> done<% if (unresolved) { %>, <strong><%= unresolved %></strong> unticked without a comment<% } %> · <% } %>
+      <strong><%= job.photo_count %></strong> photo(s).
+      Check the report below, then approve.</p>
+    <% if (!ready) { %><p class="alert alert-error">⚠ Not everything was filled in<%= !job.photo_count ? ' — no photos' : '' %>.</p><% } %>
+    <form method="post" action="/visits/<%= job.id %>/approve" class="btn-row"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+      <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
+      <button class="btn btn-primary">✔ Approve &amp; invoice</button>
+    </form>
+  <% } else { %>
+    <h2>Not completed yet</h2>
+    <p class="muted">This job is <%= job.status.replace('_', ' ') %>. It will appear for approval once the gardener completes it.</p>
+  <% } %>
+</div>
+
+<% if (['completed', 'approved'].includes(job.status)) { %>
+<div class="card">
+  <div class="card-head">
+    <h2>Scope of duties<% if (checks.length) { %> <span class="muted">(<%= checks.filter(c => c.done).length %>/<%= checks.length %> done)</span><% } %></h2>
+    <span class="btn-row">
+      <a class="btn btn-sm" href="/visits/<%= job.id %>/report" target="_blank">Full report</a>
+      <a class="btn btn-sm" href="/visits/<%= job.id %>/report?download=1">Download PDF</a>
+    </span>
+  </div>
+  <% if (!checks.length) { %>
+    <p class="muted">No scope checklist was set for this job.</p>
+  <% } else { %>
+  <table class="table table--stack">
+    <tr class="thead-row"><th>#</th><th>Item</th><th>Result</th><th>Photos</th></tr>
+    <% checks.forEach((c, i) => { %>
+    <tr>
+      <td class="muted" data-label="#"><%= i + 1 %></td>
+      <td class="stack-main"><strong><%= c.title %></strong>
+        <% if (c.comment) { %><br><span class="muted">💬 <%= c.comment %></span><% } %></td>
+      <td data-label="Result"><% if (c.done) { %><span class="status status-completed">done</span>
+        <% } else if (c.comment && c.comment.trim()) { %><span class="status status-in_progress">explained</span>
+        <% } else { %><span class="status status-open">not done</span><% } %></td>
+      <td data-label="Photos">
+        <% if (c.photos.length) { %>
+        <div class="photo-grid">
+          <% c.photos.forEach(ph => { %>
+          <figure class="photo"><a href="/uploads/<%= ph.filename %>" target="_blank"><img src="/uploads/<%= ph.filename %>/thumb" alt="<%= c.title %>" loading="lazy"></a></figure>
+          <% }) %>
+        </div>
+        <% } else { %><span class="muted">—</span><% } %>
+      </td>
+    </tr>
+    <% }) %>
+  </table>
+  <% } %>
+</div>
+
+<% if (photos.length) { %>
+<div class="card">
+  <h2>Photos <span class="muted">(<%= photos.length %>)</span></h2>
+  <div class="photo-grid">
+    <% photos.forEach(ph => { %>
+    <figure class="photo">
+      <a href="/uploads/<%= ph.filename %>" target="_blank"><img src="/uploads/<%= ph.filename %>/thumb" alt="<%= ph.caption || ph.original_name || 'Job photo' %>" loading="lazy"></a>
+      <figcaption class="muted"><%= ph.caption || fmtDateTime(ph.created_at) %></figcaption>
+    </figure>
+    <% }) %>
+  </div>
+</div>
+<% } %>
+
+<% if (comments.length) { %>
+<div class="card">
+  <h2>Comments</h2>
+  <% comments.forEach(c => { %>
+  <p><strong><%= c.author_name || 'Someone' %></strong> <span class="muted">· <%= fmtDateTime(c.created_at) %></span><br><%= c.body %></p>
+  <% if (c.photos.length) { %>
+  <div class="photo-grid">
+    <% c.photos.forEach(f => { %><figure class="photo"><a href="/uploads/<%= f %>" target="_blank"><img src="/uploads/<%= f %>/thumb" alt="Comment photo" loading="lazy"></a></figure><% }) %>
+  </div>
+  <% } %>
+  <% }) %>
+</div>
+<% } %>
+<% } %>
+<%- include('../partials/footer') %>

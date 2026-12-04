@@ -1,0 +1,67 @@
+<%- include('../partials/header') %>
+<h1>Job reports</h1>
+<p class="muted">Completed gardening jobs at your sites. Review each report and approve it —
+  approval generates the invoice for the job.</p>
+
+<div class="card">
+  <div class="card-head">
+    <h2>Awaiting your approval <span class="badge"><%= awaiting.length %></span></h2>
+  </div>
+  <% if (!awaiting.length) { %>
+    <p class="muted">Nothing to review right now.</p>
+  <% } else { %>
+  <div class="job-list">
+    <% awaiting.forEach(j => { %>
+    <a class="job-row" href="/review/<%= j.id %>">
+      <span class="job-row-main">
+        <strong><%= j.property_name %></strong>
+        <span class="muted"><%= j.scheduled_date %> · <%= j.gardener_name || 'Unassigned' %> ·
+          <%= j.check_count ? `scope ${j.done_count}/${j.check_count} done · ` : '' %><%= j.photo_count %> photo(s)</span>
+      </span>
+      <span class="job-row-meta"><span class="status status-completed">awaiting approval</span></span>
+    </a>
+    <% }) %>
+  </div>
+  <% } %>
+</div>
+
+<div class="card">
+  <h2>Recently approved</h2>
+  <% if (!approved.length) { %>
+    <p class="muted">No approved jobs yet.</p>
+  <% } else { %>
+  <div class="job-list">
+    <% approved.forEach(j => { %>
+    <a class="job-row" href="/review/<%= j.id %>">
+      <span class="job-row-main">
+        <strong><%= j.property_name %></strong>
+        <span class="muted"><%= j.scheduled_date %> · approved <%= j.approved_at ? fmtDateTime(j.approved_at) : '' %><%= j.approved_by_name ? ` by ${j.approved_by_name}` : '' %></span>
+      </span>
+      <span class="job-row-meta">
+        <% if (j.invoice_number) { %><span class="status status-<%= j.invoice_status %>"><%= j.invoice_number %> · <%= j.invoice_status %></span>
+        <% } else { %><span class="status status-approved">invoice pending</span><% } %>
+      </span>
+    </a>
+    <% }) %>
+  </div>
+  <% } %>
+</div>
+
+<div class="card">
+  <h2>Your sites</h2>
+  <% if (!sites.length) { %>
+    <p class="muted">No sites are assigned to you yet. Ask the office to set you as the manager on your sites.</p>
+  <% } else { %>
+  <table class="table table--stack">
+    <tr class="thead-row"><th>Site</th><th>Address</th><th>Awaiting approval</th></tr>
+    <% sites.forEach(s => { %>
+    <tr>
+      <td class="stack-main"><strong><%= s.name %></strong></td>
+      <td class="muted" data-label="Address"><%= s.address %></td>
+      <td data-label="Awaiting approval"><%= s.awaiting %></td>
+    </tr>
+    <% }) %>
+  </table>
+  <% } %>
+</div>
+<%- include('../partials/footer') %>

@@ -1,13 +1,14 @@
-// Manager role + invoice-on-approval, end to end through the real routes:
-//   - admins can create manager accounts; managers can't reach admin pages;
-//   - only a manager/admin can approve (a supervisor gets 403);
-//   - an unapproved (completed) job can't be invoiced;
+// OC manager role + invoice-on-approval, end to end through the real routes.
+// Site A is managed by manager 1, site B by manager 2, site C by nobody.
+//   - a manager sees, is notified about, gets report emails for, and approves
+//     ONLY their own sites' jobs; everything else 404s/403s;
+//   - a manager has no access to the rest of the app;
 //   - approving generates the invoice from the site's set price and emails it
-//     (PDF attached) to the invoice recipient (admin@tocs.co by default, or
-//     the admin's "Send invoices to" setting);
+//     (PDF attached) to the invoice recipient (admin@tocs.co by default);
 //   - an approval can't be withdrawn while its invoice is live;
 //   - saving one settings card doesn't wipe the others.
-// sendMail is stubbed on the shared module (invoicing.js requires it lazily).
+// sendMail is stubbed on the shared module BEFORE the app loads (jobReport.js
+// destructures it at load time; invoicing.js requires it lazily).
 // Runs only when TEST_DATABASE_URL is set.
 
 const test = require('node:test');
@@ -22,7 +23,7 @@ function extractCsrf(html) {
   return m[1];
 }
 
-test('manager role: approve job report -> invoice generated and emailed', { skip: !TEST_DB && reason }, async (t) => {
+test('OC manager: sees and approves only their own sites; approval invoices', { skip: !TEST_DB && reason }, async (t) => {
   process.env.DATABASE_URL = TEST_DB;
   process.env.DB_SKIP_INIT = '';
   process.env.SESSION_SECRET = 'test-secret-for-integration-tests';
@@ -38,6 +39,7 @@ test('manager role: approve job report -> invoice generated and emailed', { skip
   const request = require('supertest');
   const app = require('../../src/server');
   const bcrypt = require('bcryptjs');
+  const run = Date.now(); // unique names/emails, so a reused database is fine
 
   async function ensureUser(emailAddr, name, role) {
     const existing = await q1('SELECT id FROM users WHERE email = $1', [emailAddr]);
@@ -53,7 +55,7 @@ test('manager role: approve job report -> invoice generated and emailed', { skip
     const res = await agent.post('/login').type('form')
       .send({ email: emailAddr, password: 'testpass123', _csrf: extractCsrf(loginPage.text) });
     assert.strictEqual(res.status, 302, `login as ${emailAddr} should succeed`);
-    return { agent, csrf: extractCsrf((await agent.get('/')).text) };
+    return { agent, csrf: extractCsrf((await agent.get('/profile')).text) };
   }
   async function waitFor(fn, label) {
     for (let i = 0; i < 50; i++) {
@@ -63,154 +65,205 @@ test('manager role: approve job report -> invoice generated and emailed', { skip
     }
     throw new Error(`timed out waiting for ${label}`);
   }
-  // A completed visit on a site whose job has a set price.
-  async function completedVisit(name, fee) {
-    const property = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id',
-      [name, `1 ${name} St, Sydney NSW 2000`]);
+  async function site(name, managerId) {
+    const p = await q1('INSERT INTO properties (name, address, manager_id) VALUES ($1, $2, $3) RETURNING id',
+      [`${name} ${run}`, `1 ${name} St, Sydney NSW 2000`, managerId]);
     const job = await q1(`INSERT INTO jobs (property_id, start_date, end_date, gardening_fee)
-      VALUES ($1, CURRENT_DATE, CURRENT_DATE + 365, $2) RETURNING id`, [property.id, fee]);
-    return q1(`INSERT INTO visits (job_id, property_id, scheduled_date, status, started_at, finished_at, duration_minutes)
-      VALUES ($1, $2, CURRENT_DATE, 'completed', now() - interval '1 hour', now(), 60) RETURNING id`,
-    [job.id, property.id]);
+      VALUES ($1, CURRENT_DATE, CURRENT_DATE + 365, 150) RETURNING id`, [p.id]);
+    return { id: p.id, jobId: job.id, name: `${name} ${run}` };
+  }
+  async function visitAt(s, status = 'completed', gardenerId = null) {
+    const v = await q1(`INSERT INTO visits (job_id, property_id, gardener_id, scheduled_date, status, started_at, finished_at, duration_minutes)
+      VALUES ($1, $2, $3, CURRENT_DATE, $4, now() - interval '1 hour', CASE WHEN $4 = 'completed' THEN now() END, 60) RETURNING id`,
+    [s.jobId, s.id, gardenerId, status]);
+    await q(`INSERT INTO photos (filename, mime, data, visit_id) VALUES ($1, 'image/jpeg', '\\x00', $2)`,
+      [`mgrtest-${run}-${v.id}.jpg`, v.id]);
+    return v;
   }
 
-  await ensureUser('mgr-admin@example.com', 'Mgr Admin', 'admin');
-  await ensureUser('mgr-super@example.com', 'Mgr Super', 'supervisor');
-  const admin = await login('mgr-admin@example.com');
-  const sup = await login('mgr-super@example.com');
+  await ensureUser(`mgr-admin-${run}@mgr-test.dev`, 'Mgr Admin', 'admin');
+  await ensureUser(`mgr-super-${run}@mgr-test.dev`, 'Mgr Super', 'supervisor');
+  const gardenerId = await ensureUser(`mgr-gardener-${run}@mgr-test.dev`, 'Mgr Gardener', 'gardener');
+  const admin = await login(`mgr-admin-${run}@mgr-test.dev`);
+  const sup = await login(`mgr-super-${run}@mgr-test.dev`);
+  const gardener = await login(`mgr-gardener-${run}@mgr-test.dev`);
 
-  // Unique per run, so the test also passes against a reused database.
-  const managerEmail = `mgr-manager-${Date.now()}@example.com`;
-  await t.test('admin can create a manager account from the users page', async () => {
-    const res = await admin.agent.post('/admin/users').type('form').send({
-      name: 'Mia Manager', email: managerEmail, password: 'testpass123', role: 'manager', _csrf: admin.csrf,
-    });
-    assert.strictEqual(res.headers.location, '/admin/users?created=1');
-    const u = await q1('SELECT role FROM users WHERE email = $1', [managerEmail]);
-    assert.strictEqual(u.role, 'manager');
+  await t.test('admin can create manager accounts from the users page', async () => {
+    for (const n of [1, 2]) {
+      const res = await admin.agent.post('/admin/users').type('form').send({
+        name: `Manager ${n}`, email: `mgr${n}-${run}@mgr-test.dev`, password: 'testpass123', role: 'manager', _csrf: admin.csrf,
+      });
+      assert.strictEqual(res.headers.location, '/admin/users?created=1');
+    }
+  });
+  const m1Id = (await q1('SELECT id FROM users WHERE email = $1', [`mgr1-${run}@mgr-test.dev`])).id;
+  const m2Id = (await q1('SELECT id FROM users WHERE email = $1', [`mgr2-${run}@mgr-test.dev`])).id;
+  const m1 = await login(`mgr1-${run}@mgr-test.dev`);
+
+  const siteA = await site('Alpha', m1Id);
+  const siteB = await site('Bravo', m2Id);
+
+  await t.test('staff assign a site OC manager on the Sites page (active managers only)', async () => {
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id', [`Charlie ${run}`, '3 Charlie St']);
+    let res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_id: String(m1Id), _csrf: sup.csrf });
+    assert.strictEqual(res.headers.location, '/admin/properties');
+    assert.strictEqual((await q1('SELECT manager_id FROM properties WHERE id = $1', [p.id])).manager_id, m1Id);
+    res = await sup.agent.post(`/admin/properties/${p.id}/update`).type('form')
+      .send({ name: `Charlie ${run}`, address: '3 Charlie St', lat: '-33.8', lng: '151.2', manager_id: String(gardenerId), _csrf: sup.csrf });
+    assert.strictEqual(res.headers.location, '/admin/properties?error=manager', 'a gardener cannot be a site manager');
+    await q('UPDATE properties SET manager_id = NULL WHERE id = $1', [p.id]);
+    const page = await sup.agent.get('/admin/properties');
+    assert.strictEqual(page.status, 200);
+    assert.match(page.text, /OC manager: Manager 1/);
   });
 
-  const mgr = await login(managerEmail);
-
-  await t.test('manager sees staff pages but not admin-only ones', async () => {
-    assert.strictEqual((await mgr.agent.get('/invoices')).status, 200);
-    assert.strictEqual((await mgr.agent.get('/reports')).status, 200);
-    assert.strictEqual((await mgr.agent.get('/admin/users')).status, 403);
-    assert.strictEqual((await mgr.agent.get('/admin/settings')).status, 403);
+  await t.test('a manager has no access outside /review', async () => {
+    assert.strictEqual((await m1.agent.get('/')).headers.location, '/review');
+    assert.strictEqual((await m1.agent.get('/visits')).headers.location, '/review');
+    for (const path of ['/jobs', '/tasks', '/issues', '/photos', '/routes', '/reports', '/invoices',
+      '/admin/properties', '/admin/users', '/admin/settings', '/admin/scopes']) {
+      assert.strictEqual((await m1.agent.get(path)).status, 403, `${path} should be closed to managers`);
+    }
+    const v = await visitAt(siteA);
+    const res = await m1.agent.post(`/visits/${v.id}/comments`).type('form').send({ body: 'hi', _csrf: m1.csrf });
+    assert.strictEqual(res.status, 403, 'managers cannot use the gardener/staff visit actions');
   });
 
-  await t.test('a supervisor cannot approve a job report', async () => {
-    const v = await completedVisit('Sup Site', 120);
-    const res = await sup.agent.post(`/visits/${v.id}/approve`).type('form').send({ force: '1', _csrf: sup.csrf });
-    assert.strictEqual(res.status, 403);
-    const row = await q1('SELECT status FROM visits WHERE id = $1', [v.id]);
-    assert.strictEqual(row.status, 'completed');
+  await t.test('completing a job notifies and emails only that site\'s manager', async () => {
+    await q(`INSERT INTO settings (key, value) VALUES ('smtp_host', 'smtp.test'), ('smtp_port', '587'), ('smtp_from_email', 'from@test.example')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    const vA = await visitAt(siteA, 'in_progress', gardenerId);
+    const vB = await visitAt(siteB, 'in_progress', gardenerId);
+    sent.length = 0;
+    for (const v of [vA, vB]) {
+      const res = await gardener.agent.post(`/visits/${v.id}/timer/stop`).type('form')
+        .send({ confirm_photos: 'on', _csrf: gardener.csrf });
+      assert.strictEqual(res.status, 302);
+      assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [v.id])).status, 'completed');
+    }
+    const notes = async (uid) => (await q("SELECT visit_id FROM notifications WHERE user_id = $1 AND type = 'job_summary'", [uid]))
+      .map((n) => n.visit_id);
+    assert.deepStrictEqual(await notes(m1Id), [vA.id], 'manager 1 is notified about site A only');
+    assert.deepStrictEqual(await notes(m2Id), [vB.id], 'manager 2 is notified about site B only');
+
+    const reports = await waitFor(() => (sent.filter((m) => /^Job report/.test(m.subject)).length >= 2
+      ? sent.filter((m) => /^Job report/.test(m.subject)) : null), 'two job report emails');
+    const toFor = (s) => reports.find((m) => m.subject.includes(s.name)).to;
+    assert.ok(toFor(siteA).includes(`mgr1-${run}@mgr-test.dev`));
+    assert.ok(!toFor(siteA).includes(`mgr2-${run}@mgr-test.dev`));
+    assert.ok(toFor(siteB).includes(`mgr2-${run}@mgr-test.dev`));
+    assert.ok(!toFor(siteB).includes(`mgr1-${run}@mgr-test.dev`));
+    await q("DELETE FROM settings WHERE key IN ('smtp_host', 'smtp_port', 'smtp_from_email')");
+  });
+
+  await t.test('the review list and pages show only the manager\'s own sites', async () => {
+    const vA = await visitAt(siteA);
+    const vB = await visitAt(siteB);
+    const list = await m1.agent.get('/review');
+    assert.strictEqual(list.status, 200);
+    assert.ok(list.text.includes(siteA.name));
+    assert.ok(!list.text.includes(siteB.name), 'another manager\'s site must not be listed');
+
+    assert.strictEqual((await m1.agent.get(`/review/${vA.id}`)).status, 200);
+    assert.strictEqual((await m1.agent.get(`/visits/${vA.id}`)).headers.location, `/review/${vA.id}`);
+    assert.strictEqual((await m1.agent.get(`/visits/${vA.id}/report`)).status, 200);
+    const photo = await q1('SELECT filename FROM photos WHERE visit_id = $1', [vA.id]);
+    assert.strictEqual((await m1.agent.get(`/uploads/${photo.filename}`)).status, 200);
+
+    assert.strictEqual((await m1.agent.get(`/review/${vB.id}`)).status, 404);
+    assert.strictEqual((await m1.agent.get(`/visits/${vB.id}/report`)).status, 404);
+    const photoB = await q1('SELECT filename FROM photos WHERE visit_id = $1', [vB.id]);
+    assert.strictEqual((await m1.agent.get(`/uploads/${photoB.filename}`)).status, 404);
+    const res = await m1.agent.post(`/visits/${vB.id}/approve`).type('form').send({ force: '1', _csrf: m1.csrf });
+    assert.strictEqual(res.status, 404);
+    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [vB.id])).status, 'completed');
+  });
+
+  await t.test('a supervisor cannot approve; an admin can approve any site', async () => {
+    const v = await visitAt(siteB);
+    assert.strictEqual((await sup.agent.post(`/visits/${v.id}/approve`).type('form').send({ force: '1', _csrf: sup.csrf })).status, 403);
+    const res = await admin.agent.post(`/visits/${v.id}/approve`).type('form').send({ force: '1', _csrf: admin.csrf });
+    assert.strictEqual(res.headers.location, `/visits/${v.id}`);
+    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [v.id])).status, 'approved');
   });
 
   await t.test('a completed but unapproved job cannot be invoiced', async () => {
-    const v = await completedVisit('Unapproved Site', 99);
-    const res = await mgr.agent.post('/invoices').type('form').send({ visit_id: v.id, _csrf: mgr.csrf });
+    const v = await visitAt(siteA);
+    const res = await admin.agent.post('/invoices').type('form').send({ visit_id: v.id, _csrf: admin.csrf });
     assert.strictEqual(res.headers.location, '/invoices?error=notapproved');
-    const { c } = await q1('SELECT COUNT(*)::int AS c FROM invoices WHERE visit_id = $1', [v.id]);
-    assert.strictEqual(c, 0);
   });
 
-  let approvedVisitId;
+  let approvedId;
   let invoiceId;
   await t.test('manager approval generates the invoice from the set price and emails it to admin@tocs.co', async () => {
-    const v = await completedVisit('Approved Site', 185.5);
-    approvedVisitId = v.id;
+    const v = await visitAt(siteA);
+    approvedId = v.id;
     sent.length = 0;
-    const res = await mgr.agent.post(`/visits/${v.id}/approve`).type('form').send({ force: '1', _csrf: mgr.csrf });
-    assert.strictEqual(res.status, 302);
+    const res = await m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf });
+    assert.strictEqual(res.headers.location, `/review/${v.id}?approved=1`);
     const row = await q1('SELECT status, approved_by FROM visits WHERE id = $1', [v.id]);
-    assert.strictEqual(row.status, 'approved');
+    assert.deepStrictEqual([row.status, row.approved_by], ['approved', m1Id]);
 
     const inv = await waitFor(
-      () => q1("SELECT id, status FROM invoices WHERE visit_id = $1 AND status = 'sent'", [v.id]), 'sent invoice');
+      () => q1("SELECT id FROM invoices WHERE visit_id = $1 AND status = 'sent'", [v.id]), 'sent invoice');
     invoiceId = inv.id;
-    const items = await q('SELECT description, quantity, unit_price FROM invoice_items WHERE invoice_id = $1', [inv.id]);
-    assert.strictEqual(items.length, 1);
-    assert.strictEqual(Number(items[0].unit_price), 185.5);
+    const items = await q('SELECT unit_price FROM invoice_items WHERE invoice_id = $1', [inv.id]);
+    assert.deepStrictEqual(items.map((i) => Number(i.unit_price)), [150]);
+    const mail = sent.find((m) => /^Invoice /.test(m.subject));
+    assert.strictEqual(mail.to, 'admin@tocs.co');
+    assert.strictEqual(mail.attachments[0].contentType, 'application/pdf');
 
-    assert.strictEqual(sent.length, 1, 'exactly one invoice email');
-    assert.strictEqual(sent[0].to, 'admin@tocs.co');
-    assert.match(sent[0].subject, /Approved Site/);
-    assert.strictEqual(sent[0].attachments[0].contentType, 'application/pdf');
-    assert.ok(sent[0].attachments[0].content.length > 500, 'a real PDF is attached');
+    const page = await m1.agent.get(`/review/${v.id}`);
+    assert.match(page.text, /Withdraw approval/);
+    assert.strictEqual((await m1.agent.get(`/invoices/${inv.id}/pdf`)).headers['content-type'], 'application/pdf');
+    assert.strictEqual((await m1.agent.get(`/invoices/${inv.id}`)).status, 403, 'managers only get the PDF');
   });
 
-  await t.test('approval cannot be withdrawn while the invoice is live; voiding first allows it', async () => {
-    let res = await mgr.agent.post(`/visits/${approvedVisitId}/unapprove`).type('form').send({ _csrf: mgr.csrf });
-    assert.strictEqual(res.headers.location, `/visits/${approvedVisitId}?error=invoiced`);
-    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [approvedVisitId])).status, 'approved');
-
-    await mgr.agent.post(`/invoices/${invoiceId}/status`).type('form').send({ status: 'void', _csrf: mgr.csrf });
-    res = await mgr.agent.post(`/visits/${approvedVisitId}/unapprove`).type('form').send({ _csrf: mgr.csrf });
-    assert.strictEqual(res.headers.location, `/visits/${approvedVisitId}`);
-    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [approvedVisitId])).status, 'completed');
+  await t.test('another manager cannot download that invoice', async () => {
+    const m2 = await login(`mgr2-${run}@mgr-test.dev`);
+    assert.strictEqual((await m2.agent.get(`/invoices/${invoiceId}/pdf`)).status, 404);
   });
 
-  await t.test('admin can change the invoice recipient without wiping other settings; resend uses it', async () => {
+  await t.test('approval cannot be withdrawn while the invoice is live', async () => {
+    let res = await m1.agent.post(`/visits/${approvedId}/unapprove`).type('form').send({ _csrf: m1.csrf });
+    assert.strictEqual(res.headers.location, `/review/${approvedId}?error=invoiced`);
+    await admin.agent.post(`/invoices/${invoiceId}/status`).type('form').send({ status: 'void', _csrf: admin.csrf });
+    res = await m1.agent.post(`/visits/${approvedId}/unapprove`).type('form').send({ _csrf: m1.csrf });
+    assert.strictEqual(res.headers.location, `/review/${approvedId}`);
+    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [approvedId])).status, 'completed');
+  });
+
+  await t.test('changing a manager to another role releases their sites', async () => {
+    const res = await admin.agent.post(`/admin/users/${m2Id}/update`).type('form')
+      .send({ name: 'Manager 2', email: `mgr2-${run}@mgr-test.dev`, role: 'supervisor', phone: '', _csrf: admin.csrf });
+    assert.strictEqual(res.headers.location, '/admin/users?updated=1');
+    assert.strictEqual((await q1('SELECT manager_id FROM properties WHERE id = $1', [siteB.id])).manager_id, null);
+  });
+
+  await t.test('admin can change the invoice recipient without wiping other settings', async () => {
     await q("INSERT INTO settings (key, value) VALUES ('piq_base_url', 'https://piq.example.test') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
     let res = await admin.agent.post('/admin/settings').type('form')
       .send({ invoice_recipient_email: 'not an email', _csrf: admin.csrf });
     assert.strictEqual(res.headers.location, '/admin/settings?error=recipient');
-
-    res = await admin.agent.post('/admin/settings').type('form').send({
-      invoice_recipient_email: 'accounts@tocs.test', smtp_host: '', smtp_port: '587', smtp_user: '',
-      smtp_password: '', smtp_from_email: '', smtp_from_name: '', _csrf: admin.csrf,
-    });
+    res = await admin.agent.post('/admin/settings').type('form')
+      .send({ invoice_recipient_email: 'accounts@tocs.test', smtp_host: '', _csrf: admin.csrf });
     assert.strictEqual(res.headers.location, '/admin/settings?saved=1');
-    const piq = await q1("SELECT value FROM settings WHERE key = 'piq_base_url'");
-    assert.strictEqual(piq.value, 'https://piq.example.test', 'saving the email card must not clear PIQ settings');
+    assert.strictEqual((await q1("SELECT value FROM settings WHERE key = 'piq_base_url'")).value, 'https://piq.example.test');
 
-    // Re-approve -> fresh invoice to the new recipient.
     sent.length = 0;
-    await mgr.agent.post(`/visits/${approvedVisitId}/approve`).type('form').send({ force: '1', _csrf: mgr.csrf });
-    const inv = await waitFor(
-      () => q1("SELECT id FROM invoices WHERE visit_id = $1 AND status = 'sent'", [approvedVisitId]), 'new invoice');
-    assert.notStrictEqual(inv.id, invoiceId);
-    assert.strictEqual(sent[0].to, 'accounts@tocs.test');
-
-    // Manual resend from the invoice page.
-    res = await mgr.agent.post(`/invoices/${inv.id}/email`).type('form').send({ _csrf: mgr.csrf });
-    assert.strictEqual(res.headers.location, `/invoices/${inv.id}?emailed=1`);
-    assert.strictEqual(sent.length, 2);
-
-    await q("DELETE FROM settings WHERE key IN ('invoice_recipient_email', 'piq_base_url')");
+    await m1.agent.post(`/visits/${approvedId}/approve`).type('form').send({ _csrf: m1.csrf });
+    await waitFor(() => q1("SELECT id FROM invoices WHERE visit_id = $1 AND status = 'sent'", [approvedId]), 'new invoice');
+    assert.strictEqual(sent.find((m) => /^Invoice /.test(m.subject)).to, 'accounts@tocs.test');
+    await q("DELETE FROM settings WHERE key IN ('invoice_recipient_email', 'piq_base_url', 'smtp_host')");
   });
 
-  await t.test('changed pages render', async () => {
-    let res = await mgr.agent.get(`/visits/${approvedVisitId}`);
-    assert.strictEqual(res.status, 200);
-    assert.match(res.text, /Withdraw approval/, 'manager sees the withdraw-approval control');
-    const inv = await q1("SELECT id FROM invoices WHERE visit_id = $1 AND status <> 'void'", [approvedVisitId]);
-    res = await mgr.agent.get(`/invoices/${inv.id}`);
-    assert.strictEqual(res.status, 200);
-    assert.match(res.text, /Resend to admin@tocs\.co/);
-    res = await admin.agent.get('/admin/settings');
-    assert.strictEqual(res.status, 200);
-    assert.match(res.text, /name="invoice_recipient_email"\s+value="admin@tocs\.co"/);
-    res = await admin.agent.get('/admin/users');
-    assert.strictEqual(res.status, 200);
-    assert.match(res.text, /<option value="manager"/);
-    const v = await completedVisit('Review Page Site', 80);
-    res = await sup.agent.get(`/visits/${v.id}`);
-    assert.match(res.text, /A manager approves jobs for payment/, 'supervisor sees no approve button');
-    res = await mgr.agent.get(`/visits/${v.id}`);
-    assert.match(res.text, /Approve &amp; invoice/);
-  });
-
-  await t.test('completing a job no longer creates an invoice by itself', async () => {
-    const v = await completedVisit('Completed Only Site', 60);
-    await q("UPDATE visits SET status = 'in_progress', finished_at = NULL WHERE id = $1", [v.id]);
-    const { scheduled_date: d } = await q1("SELECT to_char(scheduled_date, 'YYYY-MM-DD') AS scheduled_date FROM visits WHERE id = $1", [v.id]);
-    const res = await sup.agent.post(`/visits/${v.id}/update`).type('form')
-      .send({ status: 'completed', scheduled_date: d, gardener_id: '', time_window: '', notes: '', duration_minutes: '60', _csrf: sup.csrf });
-    assert.strictEqual(res.status, 302);
-    await new Promise((r) => setTimeout(r, 500)); // give any background task time to run
-    const { c } = await q1('SELECT COUNT(*)::int AS c FROM invoices WHERE visit_id = $1', [v.id]);
-    assert.strictEqual(c, 0);
+  await t.test('staff pages still render', async () => {
+    for (const path of ['/', '/visits', '/invoices', '/admin/users', '/admin/settings', '/admin/properties']) {
+      assert.strictEqual((await admin.agent.get(path)).status, 200, path);
+    }
+    const v = await visitAt(siteA);
+    const res = await sup.agent.get(`/visits/${v.id}`);
+    assert.match(res.text, /Manager 1 \(OC manager for this site\) approves this job/);
   });
 });

@@ -23,7 +23,7 @@
   <% } else if (locals.flash === 'locked') { %>
     <p class="alert alert-error">⚠ This job is completed — it can’t be changed now. Ask the office if something needs fixing.</p>
   <% } else if (locals.flash === 'approval') { %>
-    <p class="alert alert-error">⚠ This job is approved for payment and locked. A manager must withdraw the approval before it can be changed.</p>
+    <p class="alert alert-error">⚠ This job is approved for payment and locked. The site's OC manager or an admin must withdraw the approval before it can be changed.</p>
   <% } else if (locals.flash === 'invoiced') { %>
     <p class="alert alert-error">⚠ This job has already been invoiced. Void its invoice first, then withdraw the approval. Re-approving it will generate a new invoice.</p>
   <% } else if (locals.flash === 'notcompleted') { %>
@@ -103,7 +103,7 @@
         <input type="hidden" name="next" value="review">
         <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
         <button class="btn btn-primary">✔ Approve &amp; invoice</button></form>
-      <% } else { %><span class="muted">A manager approves jobs for payment.</span><% } %>
+      <% } else { %><span class="muted"><%= visit.manager_name ? `${visit.manager_name} (OC manager for this site)` : 'An admin' %> approves this job.</span><% } %>
       <a class="btn" href="/visits/<%= visit.id %>/report" target="_blank">📄 Full report</a>
       <form method="post" action="/visits/<%= visit.id %>/report/email" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
         <button class="btn">📧 Email report to reviewers</button></form>

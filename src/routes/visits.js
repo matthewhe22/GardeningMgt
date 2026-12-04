@@ -1,6 +1,6 @@
 const express = require('express');
 const { q, q1, pool, withTransaction } = require('../db');
-const { requireRole, isStaff, canApprove } = require('../auth');
+const { requireRole, isStaff, isManager, canApproveSite } = require('../auth');
 const { logActivity } = require('../activity');
 const { upload, savePhoto } = require('../upload');
 const { nextOccurrenceAfter, isValidDate, isValidTimeWindow } = require('../recurrence');
@@ -29,17 +29,35 @@ const LONG_RUNNING_MS = 4 * 60 * 60 * 1000; // 4 hours
 function getVisit(id) {
   return q1(`
     SELECT v.*, p.name AS property_name, p.address, p.lat, p.lng, u.name AS gardener_name,
-           ap.name AS approved_by_name
+           ap.name AS approved_by_name, p.manager_id, m.name AS manager_name
     FROM visits v
     JOIN properties p ON p.id = v.property_id
     LEFT JOIN users u ON u.id = v.gardener_id
     LEFT JOIN users ap ON ap.id = v.approved_by
+    LEFT JOIN users m ON m.id = p.manager_id
     WHERE v.id = $1`, [Number(id) || 0]);
 }
 
+// Gardeners and staff only — an OC manager never uses the working visit
+// routes (timer, scope ticks, photos, comments); see the guard below.
 function canSeeVisit(user, visit) {
   return isStaff(user) || visit.gardener_id === user.id;
 }
+
+// OC managers only review their own sites' jobs, through /review. On this
+// router they may only open a job (redirected to its review page), view its
+// report, and approve / withdraw approval — each re-checked per site below.
+const MANAGER_ALLOWED = [
+  ['GET', /^\/$/],
+  ['GET', /^\/\d+\/?$/],
+  ['GET', /^\/\d+\/report\/?$/],
+  ['POST', /^\/\d+\/(approve|unapprove)\/?$/],
+];
+router.use((req, res, next) => {
+  if (!isManager(req.user)) return next();
+  if (MANAGER_ALLOWED.some(([m, re]) => m === req.method && re.test(req.path))) return next();
+  res.status(403).render('error', { title: 'Forbidden', message: 'You do not have permission to do that.' });
+});
 
 // List (staff see all; gardeners see their own). Three quick scopes:
 //   • upcoming (default): today onward, nearest first
@@ -47,6 +65,7 @@ function canSeeVisit(user, visit) {
 //   • all: full history + future
 // plus an exact-day picker. All views are ordered nearest → future.
 router.get('/', asyncHandler(async (req, res) => {
+  if (isManager(req.user)) return res.redirect('/review');
   const staff = isStaff(req.user);
   const todayStr = today();
   const date = isValidDate(req.query.date) ? req.query.date : '';     // exact day (date picker)
@@ -279,6 +298,9 @@ router.post('/', requireRole('supervisor'), asyncHandler(async (req, res) => {
 // Detail: tasks, photos, comments, invoice, timer, GPS
 router.get('/:id', asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
+  // OC managers review on /review/:id (links in notifications and emails
+  // point here); it 404s for any site that isn't theirs.
+  if (isManager(req.user)) return res.redirect(`/review/${Number(req.params.id) || 0}`);
   if (!visit) return res.status(404).render('error', { title: 'Not found', message: 'Visit not found.' });
   if (!canSeeVisit(req.user, visit)) {
     return res.status(403).render('error', { title: 'Forbidden', message: 'Not your visit.' });
@@ -324,7 +346,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     title: `Visit #${visit.id} — ${visit.property_name}`,
     visit, tasks, photos, comments, photosByComment, invoice, gardeners, gpsPoints, job, nextVisit,
     checks, totalPhotos, isResolved, locked: LOCKED.includes(visit.status),
-    canApprove: canApprove(req.user),
+    canApprove: canApproveSite(req.user, visit.manager_id),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
     longRunning,
@@ -547,8 +569,9 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
   await Promise.all([
     pool.query(`
       INSERT INTO notifications (user_id, visit_id, type, message)
-      SELECT id, $1, 'job_summary', $2 FROM users WHERE role IN ('admin','manager','supervisor') AND active`,
-      [visit.id, summary]),
+      SELECT id, $1, 'job_summary', $2 FROM users
+      WHERE active AND (role IN ('admin','supervisor') OR (role = 'manager' AND id = $3))`,
+      [visit.id, summary, visit.manager_id]),
     advanceRecurringJob(visit, req.user.id, true),
   ]);
   // Archive report + photos to OneDrive in the background (best-effort) so the
@@ -556,16 +579,17 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
   // report render + sequential Graph uploads.
   runInBackground(() => archiveToOneDrive(visit.id), `onedrive archive #${visit.id}`);
   // No invoice yet: it's generated when a manager/admin approves the report.
-  // Email the job report (scope items + photos) to every active admin.
+  // Email the job report (scope items + photos) to the admins and this site's OC manager.
   const baseUrl = baseUrlFrom(req);
   runInBackground(() => emailJobReport(visit.id, baseUrl), `report email #${visit.id}`);
   res.redirect(`/visits/${visit.id}`);
 }));
 
 // Printable completion report for a job (also archived to OneDrive on completion).
+// Also viewable by the site's OC manager, who reviews it.
 router.get('/:id/report', asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit || !canSeeVisit(req.user, visit)) {
+  if (!visit || !(canSeeVisit(req.user, visit) || canApproveSite(req.user, visit.manager_id))) {
     return res.status(404).render('error', { title: 'Not found', message: 'Report not found.' });
   }
   const data = await loadReportData(visit.id);
@@ -698,22 +722,31 @@ router.post('/:id/report/send-to-owners', requireRole('supervisor'), asyncHandle
   res.redirect(`/visits/${visit.id}?error=${sent ? 'piqsent' : 'piqsendfailed'}`);
 }));
 
-// A manager (or admin) approves a reviewed job report: completed -> approved.
-// Approval is what bills the job: its invoice is generated from the site's
-// set price and emailed to the invoice recipient in the background.
+// Where to send the user back to after approving: OC managers work from
+// /review, staff from the visit page.
+function reviewBack(req, visit, query = '') {
+  return `${isManager(req.user) ? '/review' : '/visits'}/${visit.id}${query}`;
+}
+
+// The site's OC manager (or an admin) approves a reviewed job report:
+// completed -> approved. Approval is what bills the job: its invoice is
+// generated from the site's set price and emailed to the invoice recipient
+// in the background.
 router.post('/:id/approve', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit) return res.redirect('/visits');
+  if (!visit || !canApproveSite(req.user, visit.manager_id)) {
+    return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
+  }
   if (req.body.force !== '1') {
     await syncChecks(visit);
     const [checks, ph] = await Promise.all([loadChecks(visit.id),
       q1('SELECT COUNT(*)::int AS c FROM photos WHERE visit_id = $1', [visit.id])]);
-    if (checks.some((c) => !isResolved(c)) || ph.c === 0) return res.redirect(`/visits/${visit.id}?error=notready`);
+    if (checks.some((c) => !isResolved(c)) || ph.c === 0) return res.redirect(reviewBack(req, visit, '?error=notready'));
   }
   const row = await q1(`
     UPDATE visits SET status = 'approved', approved_at = now(), approved_by = $2
     WHERE id = $1 AND status = 'completed' RETURNING id`, [visit.id, req.user.id]);
-  if (!row) return res.redirect(`/visits/${visit.id}?error=notcompleted`);
+  if (!row) return res.redirect(reviewBack(req, visit, '?error=notcompleted'));
   await logActivity(req.user.id, 'visit.approve', 'visit', visit.id,
     `Approved job #${visit.id} (${visit.property_name}) for payment`);
   if (visit.gardener_id) {
@@ -722,6 +755,7 @@ router.post('/:id/approve', requireRole('manager'), asyncHandler(async (req, res
         `Job #${visit.id} at ${visit.property_name} (${visit.scheduled_date}) was approved for payment.`]);
   }
   runInBackground(() => autoInvoiceAndEmail(visit.id), `auto-invoice #${visit.id}`);
+  if (isManager(req.user)) return res.redirect(req.body.next === 'list' ? '/review' : `/review/${visit.id}?approved=1`);
   res.redirect(req.body.next === 'review' ? '/visits?status=completed' : `/visits/${visit.id}`);
 }));
 
@@ -733,15 +767,17 @@ router.post('/:id/report/email', requireRole('supervisor'), asyncHandler(async (
   res.redirect(`/visits/${visit.id}?error=${n ? 'emailsent' : 'emailfailed'}`);
 }));
 
-// A manager (or admin) withdraws an approval (mistake): approved -> completed.
-// Approval already generated and sent the invoice, so the invoice has to be
-// voided first — otherwise a withdrawn job would still be billed, and
-// re-approving it would leave two invoices in circulation.
+// The site's OC manager (or an admin) withdraws an approval (mistake):
+// approved -> completed. Approval already generated and sent the invoice, so
+// the office has to void it first — otherwise a withdrawn job would still be
+// billed, and re-approving it would leave two invoices in circulation.
 router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
-  if (!visit) return res.redirect('/visits');
+  if (!visit || !canApproveSite(req.user, visit.manager_id)) {
+    return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
+  }
   const live = await q1("SELECT id FROM invoices WHERE visit_id = $1 AND status <> 'void' LIMIT 1", [visit.id]);
-  if (live) return res.redirect(`/visits/${visit.id}?error=invoiced`);
+  if (live) return res.redirect(reviewBack(req, visit, '?error=invoiced'));
   const row = await q1(`UPDATE visits SET status = 'completed', approved_at = NULL, approved_by = NULL
            WHERE id = $1 AND status = 'approved' RETURNING id`, [visit.id]);
   if (row) {
@@ -752,7 +788,7 @@ router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, r
           `Payment approval for job #${visit.id} at ${visit.property_name} was withdrawn for another look.`]);
     }
   }
-  res.redirect(`/visits/${visit.id}`);
+  res.redirect(reviewBack(req, visit));
 }));
 
 // Scope standards: the reference photos for every item, for the gardener on site.
@@ -879,7 +915,7 @@ router.post('/:id/comments', upload.array('photos', 10), asyncHandler(async (req
     if (req.user.id === visit.gardener_id) {
       await pool.query(`
         INSERT INTO notifications (user_id, visit_id, type, message)
-        SELECT id, $1, 'comment', $2 FROM users WHERE role IN ('admin','manager','supervisor') AND active`,
+        SELECT id, $1, 'comment', $2 FROM users WHERE role IN ('admin','supervisor') AND active`,
         [visit.id, message]);
     } else if (visit.gardener_id) {
       await q('INSERT INTO notifications (user_id, visit_id, type, message) VALUES ($1, $2, $3, $4)',

@@ -4,7 +4,7 @@ const express = require('express');
 const cookieSession = require('cookie-session');
 
 const { q1, pool, ready, dbPoolerRisk } = require('./db');
-const { currentUser, requireLogin, isStaff } = require('./auth');
+const { currentUser, requireLogin, isStaff, isManager, denyManager } = require('./auth');
 const { sendRemindersForDate, pruneOldRecords } = require('./reminders');
 const { asyncHandler } = require('./asyncHandler');
 const { csrfProtection } = require('./csrf');
@@ -176,17 +176,35 @@ app.use(csrfProtection);
 // another gardener's private visit photos by guessing the filename: staff see
 // everything; everyone else sees shared photos, their own uploads, photos on a
 // visit assigned to them, and any issue photo (issues are team-wide).
+// An OC manager sees only photos from their own sites' jobs (plus the global
+// scope-library reference photos), nothing team-wide.
 function photoAllowed(u, photo) {
+  if (isManager(u)) {
+    return photo.library_scope_id != null
+      || (photo.visit_manager_id != null && photo.visit_manager_id === u.id)
+      || (photo.scope_manager_id != null && photo.scope_manager_id === u.id);
+  }
   return isStaff(u) || photo.shared || photo.uploaded_by === u.id
     || photo.gardener_id === u.id || photo.issue_id != null
     // Scope-of-duties standard (reference) photos are team-wide.
     || photo.job_scope_id != null || photo.library_scope_id != null;
 }
 
+// The OC manager of the site a photo belongs to — via its visit, or via the
+// site's scope item for a standard (reference) photo.
+const PHOTO_MANAGER_COLUMNS = 'vp.manager_id AS visit_manager_id, sp.manager_id AS scope_manager_id';
+const PHOTO_MANAGER_JOINS = `
+  LEFT JOIN visits v ON v.id = ph.visit_id
+  LEFT JOIN properties vp ON vp.id = v.property_id
+  LEFT JOIN job_scopes js ON js.id = ph.job_scope_id
+  LEFT JOIN jobs sj ON sj.id = js.job_id
+  LEFT JOIN properties sp ON sp.id = sj.property_id`;
+
 app.get('/uploads/:filename', requireLogin, asyncHandler(async (req, res) => {
   const photo = await q1(`
-    SELECT ph.mime, ph.data, ph.shared, ph.uploaded_by, ph.issue_id, ph.job_scope_id, ph.library_scope_id, v.gardener_id
-    FROM photos ph LEFT JOIN visits v ON v.id = ph.visit_id
+    SELECT ph.mime, ph.data, ph.shared, ph.uploaded_by, ph.issue_id, ph.job_scope_id, ph.library_scope_id, v.gardener_id,
+      ${PHOTO_MANAGER_COLUMNS}
+    FROM photos ph ${PHOTO_MANAGER_JOINS}
     WHERE ph.filename = $1`, [req.params.filename]);
   if (!photo) return res.status(404).end();
   if (!photoAllowed(res.locals.user, photo)) return res.status(404).end();
@@ -216,8 +234,9 @@ app.get('/uploads/:filename', requireLogin, asyncHandler(async (req, res) => {
 // this URL and get the best available image.
 app.get('/uploads/:filename/thumb', requireLogin, asyncHandler(async (req, res) => {
   const photo = await q1(`
-    SELECT ph.thumb_data, ph.shared, ph.uploaded_by, ph.issue_id, ph.job_scope_id, ph.library_scope_id, v.gardener_id
-    FROM photos ph LEFT JOIN visits v ON v.id = ph.visit_id
+    SELECT ph.thumb_data, ph.shared, ph.uploaded_by, ph.issue_id, ph.job_scope_id, ph.library_scope_id, v.gardener_id,
+      ${PHOTO_MANAGER_COLUMNS}
+    FROM photos ph ${PHOTO_MANAGER_JOINS}
     WHERE ph.filename = $1`, [req.params.filename]);
   if (!photo) return res.status(404).end();
   if (!photoAllowed(res.locals.user, photo)) return res.status(404).end();
@@ -232,17 +251,21 @@ app.get('/uploads/:filename/thumb', requireLogin, asyncHandler(async (req, res) 
 app.use('/', require('./routes/auth'));
 app.use('/', requireLogin, require('./routes/dashboard'));
 app.use('/profile', requireLogin, require('./routes/profile'));
+// OC managers work only in /review (plus their notifications and profile);
+// visits.js and invoices.js let them through to their own sites' reports,
+// approvals and invoice PDFs, and every other section is closed to them.
+app.use('/review', requireLogin, require('./routes/review'));
 app.use('/visits', requireLogin, require('./routes/visits'));
-app.use('/jobs', requireLogin, require('./routes/jobs'));
-app.use('/tasks', requireLogin, require('./routes/tasks'));
-app.use('/issues', requireLogin, require('./routes/issues'));
-app.use('/photos', requireLogin, require('./routes/photos'));
-app.use('/routes', requireLogin, require('./routes/routeplan'));
+app.use('/jobs', requireLogin, denyManager, require('./routes/jobs'));
+app.use('/tasks', requireLogin, denyManager, require('./routes/tasks'));
+app.use('/issues', requireLogin, denyManager, require('./routes/issues'));
+app.use('/photos', requireLogin, denyManager, require('./routes/photos'));
+app.use('/routes', requireLogin, denyManager, require('./routes/routeplan'));
 app.use('/invoices', requireLogin, require('./routes/invoices'));
-app.use('/reports', requireLogin, require('./routes/reports'));
+app.use('/reports', requireLogin, denyManager, require('./routes/reports'));
 app.use('/notifications', requireLogin, require('./routes/notifications'));
-app.use('/admin/scopes', requireLogin, require('./routes/scopes'));
-app.use('/admin', requireLogin, require('./routes/admin'));
+app.use('/admin/scopes', requireLogin, denyManager, require('./routes/scopes'));
+app.use('/admin', requireLogin, denyManager, require('./routes/admin'));
 
 app.use((req, res) => {
   res.status(404).render('error', { title: 'Not found', message: 'Page not found.' });

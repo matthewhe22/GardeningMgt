@@ -75,15 +75,21 @@ is opened its checklist is synced from the job's scope (titles snapshotted;
 frozen once completed). The gardener ticks each item, adds photos and an
 optional comment; completion requires every item ticked or explained by a
 comment, plus ≥1 photo. On completion the report (scope results + all photos,
-self-contained HTML attachment) is emailed to every active admin and manager
-who has job report emails on. A manager (or admin) reviews on the job page or
-**Visits → Awaiting review** and clicks **Approve & invoice**
-(`completed → approved`); approved jobs can't be restarted. Approval is what
+self-contained HTML attachment) is emailed to every active admin and to the
+site's OC manager (`properties.manager_id`), each only if they have job report
+emails on; the in-app "job summary" notification goes to admins, supervisors
+and that site's manager only. The OC manager reviews on **Job reports**
+(`/review`, which lists only their sites) and an admin on the job page or
+**Visits → Awaiting review**; either clicks **Approve & invoice**
+(`completed → approved`); approved jobs can't be restarted. Managers are not
+staff: every other section is closed to them, and the visit routes they can
+reach (open, report, approve, withdraw) and photos/invoice PDFs all re-check
+that the site is theirs, answering 404 otherwise. Approval is what
 bills the job: the invoice is created from the site's `gardening_fee` and
 emailed (PDF attached) to the invoice recipient setting (`admin@tocs.co` by
-default) in the background — nothing is invoiced on completion alone. Only a
-manager or admin can withdraw an approval, and only after voiding its
-invoice, so a withdrawn job is never left billed and re-approval issues a
+default) in the background — nothing is invoiced on completion alone. Only
+the site's OC manager or an admin can withdraw an approval, and only after
+the office voids its invoice, so a withdrawn job is never left billed and re-approval issues a
 fresh invoice.
 
 ### Scope templates

@@ -19,19 +19,20 @@ normal Node.js server.
 | Job completion summary sent to supervisors & admins | 🔔 Notifications |
 | Per-job comments (supervisor ↔ gardener) | Job page |
 | Invoicing per job (pre-filled from the site's gardening fee), with per-site billing name/address/email and a GST-inclusive breakdown | **Invoices** (staff), **Properties** |
-| Automatic invoice creation (from the site's set price) + emailing (PDF attached) to the invoice recipient — `admin@tocs.co` by default — when a manager approves the job report; resend from the invoice page | Job page, **Invoices**, **Settings** (email/SMTP, “Send invoices to”) |
+| Automatic invoice creation (from the site's set price) + emailing (PDF attached) to the invoice recipient — `admin@tocs.co` by default — when the site's OC manager (or an admin) approves the job report; resend from the invoice page | **Job reports** (managers), Job page, **Invoices**, **Settings** (email/SMTP, “Send invoices to”) |
+| OC manager per site: sees, is notified about and approves only that site's job reports | **Properties** → OC manager, **Job reports** |
 | Reporting (visits, hours per gardener, issues, invoice totals) | **Reports** (staff) |
 | Global scope library (≤20 items + standard photos) → templates (Standard 1, 2…) → apply to all / selected sites | **Scope standards** |
 | Per-site scope adjustment (optional; marks the site “adjusted”) | **Sites** → 📋 scope chip |
 | Gardener checklist: tick / photo / comment per scope item, “View scope standards” | Job page |
-| Job report emailed to every active admin and manager (who has job report emails on) on completion (photos attached) | Email (SMTP or Resend) |
-| Manager/admin review → **Approve & invoice** (status `approved`, generates and sends the invoice) | Job page, **Visits** → Awaiting review |
+| Job report emailed on completion (photos attached) to every active admin and to the site's OC manager, if they have job report emails on | Email (SMTP or Resend) |
+| OC manager/admin review → **Approve & invoice** (status `approved`, generates and sends the invoice) | **Job reports** (managers), Job page / **Visits** → Awaiting review (admins) |
 | Custom logo (sidebar/top bar) and browser tab favicon, uploaded as an image and re-encoded server-side | **Settings** (admin) |
 
 ## Roles
 
 - **Admin** — everything, plus user management, prices and settings.
-- **Manager** — everything a supervisor can, plus reviewing completed job reports and approving them (which generates and sends the invoice) or withdrawing an approval.
+- **Manager** (OC manager) — not staff. Sees only the sites assigned to them (**Properties** → OC manager), on a dedicated **Job reports** page: reviews each completed job's report and approves it (which generates and sends the invoice) or withdraws an approval. Gets notifications and report emails only for their own sites, and has no access to the rest of the app. A site with no OC manager is approved by an admin.
 - **Supervisor** — schedule jobs, manage properties/tasks/issues, optimize routes, send bulk reminders, invoicing, reports, activity log, comment on jobs.
 - **Gardener** — sees own jobs/tasks/routes, runs the job timer (with GPS), uploads photos, reports issues, comments.
 

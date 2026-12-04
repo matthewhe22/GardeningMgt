@@ -1,12 +1,14 @@
 const express = require('express');
 const { q } = require('../db');
-const { isStaff } = require('../auth');
+const { isStaff, isManager } = require('../auth');
 const { asyncHandler } = require('../asyncHandler');
 const { today: businessToday } = require('../time');
 
 const router = express.Router();
 
 router.get('/', asyncHandler(async (req, res) => {
+  // An OC manager's home is their list of job reports to review.
+  if (isManager(req.user)) return res.redirect('/review');
   const today = businessToday();
   const me = req.user;
   const staff = isStaff(me);

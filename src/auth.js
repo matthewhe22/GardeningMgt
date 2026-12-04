@@ -19,23 +19,22 @@ function requireLogin(req, res, next) {
   next();
 }
 
-// Roles, lowest to highest: gardener < supervisor < manager < admin.
-// A manager can do everything a supervisor can, plus review and approve
-// completed job reports (which is what generates the invoice). Admin can do
-// everything, including user management and settings.
+// Roles:
+//   admin      — everything, including users, prices and settings.
+//   supervisor — runs the crew: schedules jobs, manages sites, invoices...
+//   gardener   — does the jobs assigned to them.
+//   manager    — an OC (owners corporation) manager: a reviewer, not staff.
+//                Sees ONLY the job reports for the sites assigned to them
+//                (properties.manager_id) and approves them, which generates
+//                the invoice. No access to the rest of the app.
 const ROLES = ['admin', 'manager', 'supervisor', 'gardener'];
-const IMPLIED = { manager: ['supervisor'] };
 
 /** Whether `role` meets any of `roles` (admin always does). */
 function hasRole(role, roles) {
-  if (role === 'admin') return true;
-  return roles.includes(role) || (IMPLIED[role] || []).some((r) => roles.includes(r));
+  return role === 'admin' || roles.includes(role);
 }
 
-/**
- * requireRole('supervisor') — admin always passes, and a manager passes
- * wherever a supervisor would; no args = admin only.
- */
+/** requireRole('supervisor') — admin always passes; no args = admin only. */
 function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.redirect('/login');
@@ -45,7 +44,25 @@ function requireRole(...roles) {
 }
 
 const isStaff = (user) => hasRole(user.role, ['supervisor']);
-/** Admins and managers review job reports and approve them for invoicing. */
-const canApprove = (user) => hasRole(user.role, ['manager']);
+const isManager = (user) => !!user && user.role === 'manager';
 
-module.exports = { currentUser, requireLogin, requireRole, isStaff, canApprove, hasRole, ROLES };
+/**
+ * Whether `user` may review/approve a job at a site whose manager is
+ * `siteManagerId`: any admin, or the manager assigned to that site.
+ */
+function canApproveSite(user, siteManagerId) {
+  if (!user) return false;
+  return user.role === 'admin' || (user.role === 'manager' && siteManagerId != null && siteManagerId === user.id);
+}
+
+/** Keep managers out of a whole section of the app (they only use /review). */
+function denyManager(req, res, next) {
+  if (isManager(req.user)) {
+    return res.status(403).render('error', { title: 'Forbidden', message: 'You do not have permission to do that.' });
+  }
+  next();
+}
+
+module.exports = {
+  currentUser, requireLogin, requireRole, isStaff, isManager, canApproveSite, denyManager, hasRole, ROLES,
+};
