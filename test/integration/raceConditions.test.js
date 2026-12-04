@@ -60,9 +60,10 @@ test('concurrent create races leave exactly one live row and never 500', { skip:
 
   await t.test('POST /invoices: concurrent creates for one visit yield exactly one live invoice', async () => {
     const property = await q1("INSERT INTO properties (name, address) VALUES ('Race Site A', 'Addr') RETURNING id");
+    // Invoices are only created for approved job reports.
     const visit = await q1(
       "INSERT INTO visits (property_id, scheduled_date, status, duration_minutes) " +
-      "VALUES ($1, CURRENT_DATE, 'completed', 60) RETURNING id",
+      "VALUES ($1, CURRENT_DATE, 'approved', 60) RETURNING id",
       [property.id]);
 
     const N = 8;

@@ -23,7 +23,9 @@
   <% } else if (locals.flash === 'locked') { %>
     <p class="alert alert-error">⚠ This job is completed — it can’t be changed now. Ask the office if something needs fixing.</p>
   <% } else if (locals.flash === 'approval') { %>
-    <p class="alert alert-error">⚠ This job is approved for payment and locked. An admin must withdraw the approval before it can be changed.</p>
+    <p class="alert alert-error">⚠ This job is approved for payment and locked. A manager must withdraw the approval before it can be changed.</p>
+  <% } else if (locals.flash === 'invoiced') { %>
+    <p class="alert alert-error">⚠ This job has already been invoiced. Void its invoice first, then withdraw the approval. Re-approving it will generate a new invoice.</p>
   <% } else if (locals.flash === 'notcompleted') { %>
     <p class="alert alert-error">⚠ Only a completed job can be approved.</p>
   <% } else if (locals.flash === 'notready') { %>
@@ -82,8 +84,9 @@
 <div class="card review-card <%= approved ? 'is-approved' : '' %>" id="review">
   <% if (approved) { %>
     <h2>💰 Approved for payment</h2>
-    <p>By <strong><%= visit.approved_by_name || 'admin' %></strong> on <%= fmtDateTime(visit.approved_at) %>. The job is locked.</p>
-    <% if (isAdmin) { %>
+    <p>By <strong><%= visit.approved_by_name || 'a manager' %></strong> on <%= fmtDateTime(visit.approved_at) %>. The job is locked.
+      <% if (invoice) { %>Invoice <a href="/invoices/<%= invoice.id %>"><%= invoice.number %></a> (<%= invoice.status %>).<% } else { %>The invoice is being generated — refresh in a moment.<% } %></p>
+    <% if (canApprove) { %>
     <form method="post" action="/visits/<%= visit.id %>/unapprove" class="inline" data-confirm="Withdraw payment approval? The job goes back to awaiting review and can be edited again."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="link-btn">Withdraw approval</button></form>
     <% } %>
@@ -95,15 +98,15 @@
     <% const ready = allResolved && totalPhotos > 0; %>
     <% if (!ready) { %><p class="alert alert-error">⚠ Not everything was filled in: <%= !allResolved ? (checks.length - resolvedCount) + ' scope item(s) unticked without a comment' : '' %><%= !allResolved && !totalPhotos ? ' and ' : '' %><%= !totalPhotos ? 'no photos' : '' %>.</p><% } %>
     <div class="btn-row">
-      <% if (isAdmin) { %>
+      <% if (canApprove) { %>
       <form method="post" action="/visits/<%= visit.id %>/approve" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
         <input type="hidden" name="next" value="review">
         <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
-        <button class="btn btn-primary">✔ Approve for payment</button></form>
-      <% } else { %><span class="muted">An admin approves jobs for payment.</span><% } %>
+        <button class="btn btn-primary">✔ Approve &amp; invoice</button></form>
+      <% } else { %><span class="muted">A manager approves jobs for payment.</span><% } %>
       <a class="btn" href="/visits/<%= visit.id %>/report" target="_blank">📄 Full report</a>
       <form method="post" action="/visits/<%= visit.id %>/report/email" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
-        <button class="btn">📧 Email report to admins</button></form>
+        <button class="btn">📧 Email report to reviewers</button></form>
     </div>
   <% } %>
 </div>
@@ -406,7 +409,7 @@
 <details class="card manage-card">
   <summary><strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.97 1.46V19.5a2 2 0 1 1-4 0v-.09a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.46-.97H4.5a2 2 0 1 1 0-4h.09a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.09a1.6 1.6 0 0 0 .97-1.46V4.5a2 2 0 1 1 4 0v.09a1.6 1.6 0 0 0 .97 1.46 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.09a1.6 1.6 0 0 0 1.46.97h.09a2 2 0 1 1 0 4h-.09a1.6 1.6 0 0 0-1.46.97Z"/></svg> Manage job</strong> <span class="muted">— reassign, reschedule, status, invoice (staff only)</span></summary>
   <% if (approved) { %>
-  <p class="muted">This job is approved for payment and locked.<% if (isAdmin) { %> Use <a href="#review">Withdraw approval</a> to change it.<% } %></p>
+  <p class="muted">This job is approved for payment and locked.<% if (canApprove) { %> Use <a href="#review">Withdraw approval</a> to change it.<% } %></p>
   <% } else { %>
   <form method="post" action="/visits/<%= visit.id %>/update" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
     <label>Gardener
@@ -440,10 +443,14 @@
   <% if (invoice) { %>
     <p><a class="btn" href="/invoices/<%= invoice.id %>">View <%= invoice.number %> (<%= invoice.status %>)</a></p>
   <% } else { %>
+    <% if (approved) { %>
     <form method="post" action="/invoices"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <input type="hidden" name="visit_id" value="<%= visit.id %>">
       <button class="btn">Create invoice for this job</button>
     </form>
+    <% } else { %>
+    <p class="muted">The invoice is generated automatically when a manager approves this job.</p>
+    <% } %>
   <% } %>
 </details>
 <% } %>

@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS users (
   name          TEXT NOT NULL,
   email         TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN ('admin','supervisor','gardener')),
+  role          TEXT NOT NULL CHECK (role IN ('admin','manager','supervisor','gardener')),
   phone         TEXT,
   active        BOOLEAN NOT NULL DEFAULT true,
   last_login_at TIMESTAMP,                        -- set on every successful sign-in
@@ -468,7 +468,7 @@ function ensureCriticalSchema() {
 
 // Bump when SCHEMA or the migrations below change, so existing databases
 // re-run the DDL exactly once instead of on every serverless cold start.
-const SCHEMA_VERSION = '14';
+const SCHEMA_VERSION = '15';
 
 /**
  * Numeric, forward-only comparison of a stored schema_version against this
@@ -559,6 +559,15 @@ async function runMigrations() {
   await pool.query('ALTER TABLE visits ADD COLUMN IF NOT EXISTS advanced_at TIMESTAMP');
   // Per-admin opt-in/out of the emailed job report (on by default).
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS receive_job_reports BOOLEAN NOT NULL DEFAULT true');
+  // Manager role: reviews job reports and approves them, which generates the invoice.
+  await pool.query(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_role_check'
+                   AND pg_get_constraintdef(oid) LIKE '%manager%') THEN
+      ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+      ALTER TABLE users ADD CONSTRAINT users_role_check CHECK
+        (role IN ('admin','manager','supervisor','gardener'));
+    END IF;
+  END $$`);
   await pool.query(`UPDATE visits SET advanced_at = COALESCE(finished_at, now())
     WHERE advanced_at IS NULL AND status IN ('completed','approved','skipped','cancelled')`);
   const { c } = (await pool.query('SELECT COUNT(*)::int AS c FROM users')).rows[0];

@@ -75,10 +75,16 @@ is opened its checklist is synced from the job's scope (titles snapshotted;
 frozen once completed). The gardener ticks each item, adds photos and an
 optional comment; completion requires every item ticked or explained by a
 comment, plus ≥1 photo. On completion the report (scope results + all photos,
-self-contained HTML attachment) is emailed to every active admin via Resend.
-Admins review on the job page or **Jobs → Awaiting review** and click
-**Approve for payment** (`completed → approved`); approved jobs can't be
-restarted, and only an admin can withdraw the approval.
+self-contained HTML attachment) is emailed to every active admin and manager
+who has job report emails on. A manager (or admin) reviews on the job page or
+**Visits → Awaiting review** and clicks **Approve & invoice**
+(`completed → approved`); approved jobs can't be restarted. Approval is what
+bills the job: the invoice is created from the site's `gardening_fee` and
+emailed (PDF attached) to the invoice recipient setting (`admin@tocs.co` by
+default) in the background — nothing is invoiced on completion alone. Only a
+manager or admin can withdraw an approval, and only after voiding its
+invoice, so a withdrawn job is never left billed and re-approval issues a
+fresh invoice.
 
 ### Scope templates
 Admins keep one global library (≤20 items with standard photos) on

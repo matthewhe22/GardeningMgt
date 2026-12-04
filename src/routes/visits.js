@@ -1,6 +1,6 @@
 const express = require('express');
 const { q, q1, pool, withTransaction } = require('../db');
-const { requireRole, isStaff } = require('../auth');
+const { requireRole, isStaff, canApprove } = require('../auth');
 const { logActivity } = require('../activity');
 const { upload, savePhoto } = require('../upload');
 const { nextOccurrenceAfter, isValidDate, isValidTimeWindow } = require('../recurrence');
@@ -324,7 +324,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     title: `Visit #${visit.id} — ${visit.property_name}`,
     visit, tasks, photos, comments, photosByComment, invoice, gardeners, gpsPoints, job, nextVisit,
     checks, totalPhotos, isResolved, locked: LOCKED.includes(visit.status),
-    isAdmin: req.user.role === 'admin',
+    canApprove: canApprove(req.user),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
     longRunning,
@@ -356,8 +356,8 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     gardener = g.id;
   }
   // When staff mark a visit completed here, fill timing if missing so the
-  // record (and report) is consistent with the timer path.
-  const completing = status === 'completed' && visit.status !== 'completed';
+  // record (and report) is consistent with the timer path. (Invoicing waits
+  // for approval, not completion.)
   await q(`
     UPDATE visits SET gardener_id = $1, scheduled_date = $2, time_window = $3, status = $4, notes = $5,
       duration_minutes = $6,
@@ -374,9 +374,6 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
       && visit.status !== 'approved') {
     await advanceRecurringJob(visit, req.user.id, status === 'completed');
   }
-  // Staff completing a visit here (rather than via the gardener's timer) still
-  // triggers the same auto-invoice/email — same best-effort, non-blocking pattern.
-  if (completing) runInBackground(() => autoInvoiceAndEmail(visit.id), `auto-invoice #${visit.id}`);
   const busy = status === 'scheduled'
     ? await dayConflicts(gardener, scheduled_date, visit.id) : 0;
   res.redirect(`/visits/${visit.id}${busy ? '?warning=busy' : ''}`);
@@ -550,7 +547,7 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
   await Promise.all([
     pool.query(`
       INSERT INTO notifications (user_id, visit_id, type, message)
-      SELECT id, $1, 'job_summary', $2 FROM users WHERE role IN ('admin','supervisor') AND active`,
+      SELECT id, $1, 'job_summary', $2 FROM users WHERE role IN ('admin','manager','supervisor') AND active`,
       [visit.id, summary]),
     advanceRecurringJob(visit, req.user.id, true),
   ]);
@@ -558,9 +555,7 @@ router.post('/:id/timer/stop', asyncHandler(async (req, res) => {
   // gardener's "complete job" tap returns immediately instead of waiting on the
   // report render + sequential Graph uploads.
   runInBackground(() => archiveToOneDrive(visit.id), `onedrive archive #${visit.id}`);
-  // Auto-invoice (if the site's job has a gardening fee set) and email it to
-  // the site's billing address — same best-effort, non-blocking pattern.
-  runInBackground(() => autoInvoiceAndEmail(visit.id), `auto-invoice #${visit.id}`);
+  // No invoice yet: it's generated when a manager/admin approves the report.
   // Email the job report (scope items + photos) to every active admin.
   const baseUrl = baseUrlFrom(req);
   runInBackground(() => emailJobReport(visit.id, baseUrl), `report email #${visit.id}`);
@@ -703,8 +698,10 @@ router.post('/:id/report/send-to-owners', requireRole('supervisor'), asyncHandle
   res.redirect(`/visits/${visit.id}?error=${sent ? 'piqsent' : 'piqsendfailed'}`);
 }));
 
-// Admin approves a reviewed job for payment: completed -> approved.
-router.post('/:id/approve', requireRole(), asyncHandler(async (req, res) => {
+// A manager (or admin) approves a reviewed job report: completed -> approved.
+// Approval is what bills the job: its invoice is generated from the site's
+// set price and emailed to the invoice recipient in the background.
+router.post('/:id/approve', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
   if (!visit) return res.redirect('/visits');
   if (req.body.force !== '1') {
@@ -724,6 +721,7 @@ router.post('/:id/approve', requireRole(), asyncHandler(async (req, res) => {
       [visit.gardener_id, visit.id, 'approved',
         `Job #${visit.id} at ${visit.property_name} (${visit.scheduled_date}) was approved for payment.`]);
   }
+  runInBackground(() => autoInvoiceAndEmail(visit.id), `auto-invoice #${visit.id}`);
   res.redirect(req.body.next === 'review' ? '/visits?status=completed' : `/visits/${visit.id}`);
 }));
 
@@ -735,10 +733,15 @@ router.post('/:id/report/email', requireRole('supervisor'), asyncHandler(async (
   res.redirect(`/visits/${visit.id}?error=${n ? 'emailsent' : 'emailfailed'}`);
 }));
 
-// Admin withdraws an approval (mistake): approved -> completed.
-router.post('/:id/unapprove', requireRole(), asyncHandler(async (req, res) => {
+// A manager (or admin) withdraws an approval (mistake): approved -> completed.
+// Approval already generated and sent the invoice, so the invoice has to be
+// voided first — otherwise a withdrawn job would still be billed, and
+// re-approving it would leave two invoices in circulation.
+router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
   if (!visit) return res.redirect('/visits');
+  const live = await q1("SELECT id FROM invoices WHERE visit_id = $1 AND status <> 'void' LIMIT 1", [visit.id]);
+  if (live) return res.redirect(`/visits/${visit.id}?error=invoiced`);
   const row = await q1(`UPDATE visits SET status = 'completed', approved_at = NULL, approved_by = NULL
            WHERE id = $1 AND status = 'approved' RETURNING id`, [visit.id]);
   if (row) {
@@ -876,7 +879,7 @@ router.post('/:id/comments', upload.array('photos', 10), asyncHandler(async (req
     if (req.user.id === visit.gardener_id) {
       await pool.query(`
         INSERT INTO notifications (user_id, visit_id, type, message)
-        SELECT id, $1, 'comment', $2 FROM users WHERE role IN ('admin','supervisor') AND active`,
+        SELECT id, $1, 'comment', $2 FROM users WHERE role IN ('admin','manager','supervisor') AND active`,
         [visit.id, message]);
     } else if (visit.gardener_id) {
       await q('INSERT INTO notifications (user_id, visit_id, type, message) VALUES ($1, $2, $3, $4)',

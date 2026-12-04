@@ -14,6 +14,11 @@ const INVOICE_SETTING_KEYS = [
   'invoice_payment_details', 'invoice_payment_terms_days',
 ];
 
+// Where every generated invoice is emailed once its job report is approved.
+// Defaults to TOCS's accounts inbox; admins can change it on /admin/settings.
+const INVOICE_RECIPIENT_KEY = 'invoice_recipient_email';
+const DEFAULT_INVOICE_RECIPIENT = 'admin@tocs.co';
+
 // Fail closed, same rule as server.js's SESSION_SECRET guard (duplicated
 // rather than imported to avoid a circular require: server.js -> routes/admin
 // -> settings.js -> server.js). Without this, an unset SETTINGS_KEY/
@@ -71,4 +76,7 @@ async function setSetting(key, value) {
     [key, stored]);
 }
 
-module.exports = { getSetting, getSettings, setSetting, INVOICE_SETTING_KEYS };
+module.exports = {
+  getSetting, getSettings, setSetting, INVOICE_SETTING_KEYS,
+  INVOICE_RECIPIENT_KEY, DEFAULT_INVOICE_RECIPIENT,
+};

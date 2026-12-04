@@ -1,8 +1,8 @@
 <%- include('../partials/header') %>
 <h1>Invoices</h1>
-<p class="muted">Create invoices from a job page — the labour line is pre-filled from the job timer.</p>
-<% if (locals.error === 'notcompleted') { %>
-  <p class="alert alert-error">Can't create an invoice for a job that hasn't been completed yet.</p>
+<p class="muted">An invoice is generated automatically, from the site's set price, when a manager approves a job report, and emailed to <strong><%= invoiceRecipient %></strong>.</p>
+<% if (locals.error === 'notapproved') { %>
+  <p class="alert alert-error">Can't create an invoice for a job until a manager has approved its report.</p>
 <% } %>
 <% if (locals.deleted) { %><p class="alert alert-ok">Draft invoice deleted.</p><% } %>
 <div class="card">

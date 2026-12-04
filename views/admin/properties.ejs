@@ -39,7 +39,7 @@
     <label class="span2"><strong>Invoice billing</strong> <span class="muted">(optional — falls back to the site name/address/contact email above)</span></label>
     <label>Billing business name <input type="text" name="billing_name" placeholder="e.g. ABC Property Management"></label>
     <label class="span2">Billing address <input type="text" name="billing_address" placeholder="if different from the site address above"></label>
-    <label>Billing email <input type="email" name="billing_email" placeholder="invoices are emailed here"></label>
+    <label>Billing email <input type="email" name="billing_email" placeholder="shown on the invoice as Bill to"></label>
     <label><input type="checkbox" name="gst_applicable" checked> GST applicable</label>
     <button class="btn btn-primary">Add site</button>
   </form>
@@ -108,7 +108,7 @@
     <label class="span2"><strong>Invoice billing</strong> <span class="muted">(optional — falls back to the site name/address/contact email above)</span></label>
     <label>Billing business name <input type="text" name="billing_name" value="<%= p.billing_name || '' %>" placeholder="e.g. ABC Property Management"></label>
     <label class="span2">Billing address <input type="text" name="billing_address" value="<%= p.billing_address || '' %>" placeholder="if different from the site address above"></label>
-    <label>Billing email <input type="email" name="billing_email" value="<%= p.billing_email || '' %>" placeholder="invoices are emailed here"></label>
+    <label>Billing email <input type="email" name="billing_email" value="<%= p.billing_email || '' %>" placeholder="shown on the invoice as Bill to"></label>
     <label><input type="checkbox" name="gst_applicable" <%= p.gst_applicable ? 'checked' : '' %>> GST applicable</label>
     <button class="btn btn-primary">Save changes</button>
   </form>

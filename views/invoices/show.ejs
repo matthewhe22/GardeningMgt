@@ -1,6 +1,11 @@
 <%- include('../partials/header') %>
 <h1><%= invoice.number %> <span class="status status-<%= invoice.status %>"><%= invoice.status %></span></h1>
-<% if (error === 'duplicate') { %>
+<% if (locals.emailed) { %>
+<p class="alert alert-ok">Invoice emailed to <%= invoiceRecipient %>.</p>
+<% } %>
+<% if (error === 'emailfailed') { %>
+<p class="alert alert-error">The invoice couldn't be emailed — check the email (SMTP) settings, then try again. Details are in the activity log.</p>
+<% } else if (error === 'duplicate') { %>
 <p class="alert alert-error">Can't set that status: another live invoice already exists for this visit. Void or update that one first.</p>
 <% } else if (error === 'hasitems') { %>
 <p class="alert alert-error">Can't delete this invoice: it already has line items. Void it instead.</p>
@@ -20,7 +25,10 @@
   <% if (invoice.issued_at) { %> · Issued <%= fmtDateTime(invoice.issued_at) %><% } %>
   <% if (invoice.paid_at) { %> · Paid <%= fmtDateTime(invoice.paid_at) %><% } %>
 </p>
-<p><a class="btn" href="/invoices/<%= invoice.id %>/pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19.5h16"/></svg> Download PDF</a></p>
+<div class="btn-row"><% if (invoice.status !== 'void') { %>
+  <form method="post" action="/invoices/<%= invoice.id %>/email" class="inline" data-confirm="Email this invoice to <%= invoiceRecipient %>?"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+    <button class="btn"><%= invoice.issued_at ? 'Resend' : 'Email' %> to <%= invoiceRecipient %></button></form>
+<% } %><a class="btn" href="/invoices/<%= invoice.id %>/pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19.5h16"/></svg> Download PDF</a></div>
 
 <div class="card">
   <table class="table table--stack">

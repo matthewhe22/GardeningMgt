@@ -1,5 +1,8 @@
 <%- include('../partials/header') %>
 <h1>Users</h1>
+<p class="muted">Roles: <strong>Gardener</strong> does the jobs · <strong>Supervisor</strong> schedules and manages jobs and sites ·
+  <strong>Manager</strong> also reviews completed job reports and approves them, which generates and sends the invoice ·
+  <strong>Admin</strong> can do everything, including users, prices and settings.</p>
 
 <% if (locals.created) { %><p class="alert alert-ok">User created.</p><% } %>
 <% if (locals.updated) { %><p class="alert alert-ok">User details updated.</p><% } %>
@@ -23,6 +26,7 @@
       <select name="role">
         <option value="gardener">Gardener</option>
         <option value="supervisor">Supervisor</option>
+        <option value="manager">Manager — reviews &amp; approves job reports</option>
         <option value="admin">Admin</option>
       </select>
     </label>
@@ -43,9 +47,9 @@
       <td class="muted" data-label="Last login"><%= u.last_login_at ? fmtDateTime(u.last_login_at) : 'Never' %></td>
       <td data-label="Status"><%= u.active ? 'active' : 'disabled' %></td>
       <td data-label="Job reports">
-        <% if (u.role === 'admin') { %>
+        <% if (u.role === 'admin' || u.role === 'manager') { %>
         <form method="post" action="/admin/users/<%= u.id %>/reports" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
-          <label class="report-tick" title="Email this admin a report when a job is completed">
+          <label class="report-tick" title="Email this user a report to review when a job is completed">
             <input type="checkbox" name="receive_job_reports" data-autosubmit <%= u.receive_job_reports ? 'checked' : '' %>
               aria-label="Email job reports to <%= u.name %>"> Email
           </label>
@@ -68,6 +72,7 @@
               <select name="role">
                 <option value="gardener" <%= u.role === 'gardener' ? 'selected' : '' %>>Gardener</option>
                 <option value="supervisor" <%= u.role === 'supervisor' ? 'selected' : '' %>>Supervisor</option>
+                <option value="manager" <%= u.role === 'manager' ? 'selected' : '' %>>Manager</option>
                 <option value="admin" <%= u.role === 'admin' ? 'selected' : '' %>>Admin</option>
               </select>
             </label>

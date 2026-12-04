@@ -19,18 +19,19 @@ normal Node.js server.
 | Job completion summary sent to supervisors & admins | 🔔 Notifications |
 | Per-job comments (supervisor ↔ gardener) | Job page |
 | Invoicing per job (pre-filled from the site's gardening fee), with per-site billing name/address/email and a GST-inclusive breakdown | **Invoices** (staff), **Properties** |
-| Automatic invoice creation + emailing (PDF attached) to the site's billing address when a job completes | Job page, **Properties**, **Settings** (email/SMTP) |
+| Automatic invoice creation (from the site's set price) + emailing (PDF attached) to the invoice recipient — `admin@tocs.co` by default — when a manager approves the job report; resend from the invoice page | Job page, **Invoices**, **Settings** (email/SMTP, “Send invoices to”) |
 | Reporting (visits, hours per gardener, issues, invoice totals) | **Reports** (staff) |
 | Global scope library (≤20 items + standard photos) → templates (Standard 1, 2…) → apply to all / selected sites | **Scope standards** |
 | Per-site scope adjustment (optional; marks the site “adjusted”) | **Sites** → 📋 scope chip |
 | Gardener checklist: tick / photo / comment per scope item, “View scope standards” | Job page |
-| Job report emailed to every active admin on completion (photos attached) | Email (needs Resend) |
-| Admin review → **Approve for payment** (status `approved`) | Job page, **Jobs** → Awaiting review |
+| Job report emailed to every active admin and manager (who has job report emails on) on completion (photos attached) | Email (SMTP or Resend) |
+| Manager/admin review → **Approve & invoice** (status `approved`, generates and sends the invoice) | Job page, **Visits** → Awaiting review |
 | Custom logo (sidebar/top bar) and browser tab favicon, uploaded as an image and re-encoded server-side | **Settings** (admin) |
 
 ## Roles
 
-- **Admin** — everything, plus user management.
+- **Admin** — everything, plus user management, prices and settings.
+- **Manager** — everything a supervisor can, plus reviewing completed job reports and approving them (which generates and sends the invoice) or withdrawing an approval.
 - **Supervisor** — schedule jobs, manage properties/tasks/issues, optimize routes, send bulk reminders, invoicing, reports, activity log, comment on jobs.
 - **Gardener** — sees own jobs/tasks/routes, runs the job timer (with GPS), uploads photos, reports issues, comments.
 

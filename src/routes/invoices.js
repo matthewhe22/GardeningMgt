@@ -6,7 +6,7 @@ const { asyncHandler } = require('../asyncHandler');
 const { pageParam, paginate } = require('../pagination');
 const { getSettings, INVOICE_SETTING_KEYS } = require('../settings');
 const { renderInvoicePdf } = require('../report');
-const { createInvoiceForVisit, invoiceWithItems } = require('../invoicing');
+const { createInvoiceForVisit, invoiceWithItems, invoiceRecipient, emailInvoice } = require('../invoicing');
 
 const router = express.Router();
 
@@ -29,7 +29,7 @@ router.get('/', asyncHandler(async (req, res) => {
     ORDER BY inv.created_at DESC`;
   const { rows: invoices, total, totalPages } = await paginate(q, invoicesSql, args, page);
   res.render('invoices/index', {
-    title: 'Invoices', invoices, search, page, total, totalPages,
+    title: 'Invoices', invoices, search, page, total, totalPages, invoiceRecipient: await invoiceRecipient(),
     error: req.query.error || null, deleted: req.query.deleted || null,
   });
 }));
@@ -41,14 +41,27 @@ router.post('/', asyncHandler(async (req, res) => {
   if (!Number.isInteger(visitId)) return res.redirect('/invoices');
   const result = await createInvoiceForVisit(visitId, { userId: req.user.id });
   if (result.status === 'not_found') return res.redirect('/invoices');
-  if (result.status === 'not_completed') return res.redirect('/invoices?error=notcompleted');
+  if (result.status === 'not_approved') return res.redirect('/invoices?error=notapproved');
   res.redirect(`/invoices/${result.invoiceId}`);
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
   const invoice = await invoiceWithItems(req.params.id);
   if (!invoice) return res.status(404).render('error', { title: 'Not found', message: 'Invoice not found.' });
-  res.render('invoices/show', { title: invoice.number, invoice, error: req.query.error || null });
+  res.render('invoices/show', {
+    title: invoice.number, invoice, error: req.query.error || null, emailed: req.query.emailed || null,
+    invoiceRecipient: await invoiceRecipient(),
+  });
+}));
+
+// (Re)send the invoice PDF to the invoice recipient — e.g. after the
+// automatic send on approval was skipped because SMTP wasn't set up yet.
+router.post('/:id/email', asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.redirect('/invoices');
+  const result = await emailInvoice(id, { userId: req.user.id });
+  if (result.reason === 'invoice not found') return res.redirect('/invoices');
+  res.redirect(`/invoices/${id}?${result.ok ? 'emailed=1' : 'error=emailfailed'}`);
 }));
 
 // PDF export — same gating as this whole router (staff-only), following the

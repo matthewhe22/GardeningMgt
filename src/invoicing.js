@@ -1,11 +1,15 @@
 /**
  * Shared invoice-creation logic, used by both the manual "Create invoice"
- * button (src/routes/invoices.js) and the auto-invoice-on-completion hook
- * (src/routes/visits.js).
+ * button (src/routes/invoices.js) and the auto-invoice-on-approval hook
+ * (src/routes/visits.js): once a manager or admin approves a job report, its
+ * invoice is generated from the site's set price and emailed to the invoice
+ * recipient (TOCS by default, see settings.js).
  */
 const { q, q1, withTransaction } = require('./db');
 const { year: businessYear, today: businessToday, fmtDate } = require('./time');
-const { getSetting, getSettings, INVOICE_SETTING_KEYS } = require('./settings');
+const {
+  getSetting, getSettings, INVOICE_SETTING_KEYS, INVOICE_RECIPIENT_KEY, DEFAULT_INVOICE_RECIPIENT,
+} = require('./settings');
 const { logActivity } = require('./activity');
 
 // Add `days` calendar days to a 'YYYY-MM-DD' date string, without any
@@ -33,7 +37,7 @@ async function nextInvoiceNumber() {
 }
 
 /**
- * Create an invoice for a completed visit, pre-filled with a gardening-fee
+ * Create an invoice for an approved visit, pre-filled with a gardening-fee
  * line item when the site's job has one set (an admin-only figure — see
  * jobs.js parseFee).
  *
@@ -44,7 +48,7 @@ async function nextInvoiceNumber() {
  * @returns {Promise<
  *   {status: 'created', invoiceId: number, number: string} |
  *   {status: 'exists', invoiceId: number} |
- *   {status: 'not_completed'} |
+ *   {status: 'not_approved'} |
  *   {status: 'not_found'}
  * >}
  */
@@ -53,9 +57,9 @@ async function createInvoiceForVisit(visitId, { userId = null } = {}) {
     `SELECT v.*, j.gardening_fee FROM visits v LEFT JOIN jobs j ON j.id = v.job_id WHERE v.id = $1`,
     [visitId]);
   if (!visit) return { status: 'not_found' };
-  // A job that hasn't happened yet has nothing to bill — block invoicing
-  // until the visit is actually completed.
-  if (visit.status !== 'completed') return { status: 'not_completed' };
+  // Only a job whose report a manager/admin has reviewed and approved is
+  // billed — a completed-but-unreviewed job isn't invoiced yet.
+  if (visit.status !== 'approved') return { status: 'not_approved' };
   // Don't create a second live invoice for the same job (voided ones don't
   // count). This check-then-insert still has a race window, closed below by
   // the uq_invoices_visit_open unique index + a 23505 catch.
@@ -87,7 +91,7 @@ async function createInvoiceForVisit(visitId, { userId = null } = {}) {
     throw e;
   }
   await logActivity(userId, 'invoice.create', 'invoice', invoiceId,
-    `Created invoice ${number} for visit #${visitId}${userId ? '' : ' (auto, on job completion)'}`);
+    `Created invoice ${number} for visit #${visitId}${userId ? '' : ' (auto, on job approval)'}`);
   return { status: 'created', invoiceId, number };
 }
 
@@ -112,57 +116,84 @@ async function invoiceWithItems(id) {
   return invoice;
 }
 
+/** The address invoices are emailed to: the admin setting, else TOCS. */
+async function invoiceRecipient() {
+  return ((await getSetting(INVOICE_RECIPIENT_KEY)) || '').trim() || DEFAULT_INVOICE_RECIPIENT;
+}
+
+/**
+ * Email one invoice (PDF attached) to the invoice recipient and mark it
+ * sent. Used right after auto-creation on approval, and by the "Email
+ * invoice" button on the invoice page (e.g. to resend after fixing SMTP).
+ *
+ * @returns {Promise<{ok: boolean, to?: string, reason?: string}>}
+ */
+async function emailInvoice(invoiceId, { userId = null } = {}) {
+  const { renderInvoicePdf } = require('./report'); // lazy: avoids a require cycle at module-load time
+  const { sendMail } = require('./email');
+
+  const invoice = await invoiceWithItems(invoiceId);
+  if (!invoice) return { ok: false, reason: 'invoice not found' };
+  if (invoice.status === 'void') return { ok: false, reason: 'invoice is void' };
+  const to = await invoiceRecipient();
+
+  const business = await getSettings(INVOICE_SETTING_KEYS);
+  const businessName = business.invoice_business_name || 'GardeningMgt';
+  const billTo = invoice.billing_name || invoice.property_name;
+  const dueText = invoice.due_at ? fmtDate(invoice.due_at) : 'on receipt';
+  const pdf = await renderInvoicePdf(invoice, business);
+
+  // sendMail throws on a transport/auth error; treat that like any other
+  // failed send so callers (incl. the manual "Email invoice" button) get a
+  // result instead of an exception. Detail goes to the server log only.
+  const send = await sendMail({
+    to,
+    subject: `Invoice ${invoice.number} – ${invoice.property_name} – ${businessName}`,
+    text: 'Hello,\n\n' +
+      `Please find attached invoice ${invoice.number} for the gardening service completed at ` +
+      `${invoice.property_name}${invoice.address ? ` (${invoice.address})` : ''} on ${invoice.scheduled_date}.\n\n` +
+      `Bill to: ${billTo}\n` +
+      `Total: $${invoice.total.toFixed(2)}${invoice.gst_applicable ? ' (inc. GST)' : ''}\n` +
+      `Due: ${dueText}\n\n` +
+      `Thank you,\n${businessName}`,
+    attachments: [{ filename: `${invoice.number}.pdf`, content: pdf, contentType: 'application/pdf' }],
+  }).catch((e) => {
+    console.error(`[invoicing] emailing invoice ${invoice.number} failed:`, e.message);
+    return { ok: false, reason: 'send failed (see server logs)' };
+  });
+
+  if (send.ok) {
+    // Draft -> sent; a paid invoice that's re-sent stays paid.
+    await q(`UPDATE invoices SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END,
+               issued_at = COALESCE(issued_at, now()) WHERE id = $1`, [invoice.id]);
+    await logActivity(userId, 'invoice.email_sent', 'invoice', invoice.id,
+      `Invoice ${invoice.number} emailed to ${to}`);
+    return { ok: true, to };
+  }
+  const reason = send.reason || 'SMTP not configured';
+  await logActivity(userId, 'invoice.email_skipped', 'invoice', invoice.id,
+    `Invoice ${invoice.number} not emailed to ${to} — ${reason}`);
+  return { ok: false, to, reason };
+}
+
 /**
  * Best-effort: create (if not already existing) and email the invoice for a
- * just-completed visit, using the site's gardening_fee and billing_email.
- * Called from the visit-complete flow in the background (see
- * src/background.js's runInBackground) — never blocks or fails the
- * gardener's "complete job" tap; any problem is logged to the activity log
- * rather than surfaced, mirroring archiveToOneDrive's own error handling.
+ * just-approved visit, priced from the site's gardening_fee. Called from the
+ * approve action in the background (see src/background.js's
+ * runInBackground) — never blocks or fails the approval; any problem is
+ * logged to the activity log rather than surfaced, mirroring
+ * archiveToOneDrive's own error handling.
  */
 async function autoInvoiceAndEmail(visitId) {
   try {
-    const { renderInvoicePdf } = require('./report'); // lazy: avoids a require cycle at module-load time
-    const { sendMail } = require('./email');
-
     const result = await createInvoiceForVisit(visitId, { userId: null });
-    if (result.status === 'not_found' || result.status === 'not_completed') return; // nothing to invoice
-    const invoice = await invoiceWithItems(result.invoiceId);
+    if (result.status === 'not_found' || result.status === 'not_approved') return; // nothing to invoice
     // Only a still-draft invoice needs sending — if it's already sent/paid/
     // void (e.g. staff acted on it manually before this background task ran),
     // leave it alone.
-    if (!invoice || invoice.status !== 'draft') return;
-    if (!invoice.billing_email) {
-      await logActivity(null, 'invoice.email_skipped', 'invoice', invoice.id,
-        `Invoice ${invoice.number} created but not emailed — no billing email set for ${invoice.property_name}`);
-      return;
-    }
-
-    const business = await getSettings(INVOICE_SETTING_KEYS);
-    const businessName = business.invoice_business_name || 'GardeningMgt';
-    const billTo = invoice.billing_name || invoice.property_name;
-    const dueText = invoice.due_at ? fmtDate(invoice.due_at) : 'on receipt';
-    const pdf = await renderInvoicePdf(invoice, business);
-
-    const send = await sendMail({
-      to: invoice.billing_email,
-      subject: `Invoice ${invoice.number} from ${businessName}`,
-      text: `Hi ${billTo},\n\n` +
-        `Please find attached invoice ${invoice.number} for the gardening service completed at ` +
-        `${invoice.property_name} on ${invoice.scheduled_date}.\n\n` +
-        `Total: $${invoice.total.toFixed(2)}\nDue: ${dueText}\n\n` +
-        `Thank you,\n${businessName}`,
-      attachments: [{ filename: `${invoice.number}.pdf`, content: pdf, contentType: 'application/pdf' }],
-    });
-
-    if (send.ok) {
-      await q("UPDATE invoices SET status = 'sent', issued_at = COALESCE(issued_at, now()) WHERE id = $1", [invoice.id]);
-      await logActivity(null, 'invoice.email_sent', 'invoice', invoice.id,
-        `Invoice ${invoice.number} emailed to ${invoice.billing_email}`);
-    } else {
-      await logActivity(null, 'invoice.email_skipped', 'invoice', invoice.id,
-        `Invoice ${invoice.number} not emailed — ${send.reason || 'SMTP not configured'}`);
-    }
+    const current = await q1('SELECT status FROM invoices WHERE id = $1', [result.invoiceId]);
+    if (!current || current.status !== 'draft') return;
+    await emailInvoice(result.invoiceId, { userId: null });
   } catch (e) {
     // Detail goes to server logs only, matching archiveToOneDrive's own
     // convention — SMTP error bodies can echo credentials/recipient details.
@@ -172,4 +203,7 @@ async function autoInvoiceAndEmail(visitId) {
   }
 }
 
-module.exports = { nextInvoiceNumber, createInvoiceForVisit, invoiceWithItems, autoInvoiceAndEmail };
+module.exports = {
+  nextInvoiceNumber, createInvoiceForVisit, invoiceWithItems,
+  invoiceRecipient, emailInvoice, autoInvoiceAndEmail,
+};

@@ -932,6 +932,7 @@ select {
 
 .tag-admin { background: #efe9fb; color: #5b34b1; }
 .tag-supervisor { background: #def4f1; color: #0b6e62; }
+.tag-manager { background: #fdf0dc; color: #9a5b06; }
 .tag-gardener { background: var(--green-100); color: var(--green-700); }
 
 /* --------------------------------------------------------------------------

@@ -15,6 +15,7 @@
     hard boot-time failure instead of a warning.</p>
 <% } %>
 <% if (locals.saved) { %><p class="alert alert-ok">Settings saved.</p><% } %>
+<% if (locals.settingsError === 'recipient') { %><p class="alert alert-error">"Send invoices to" must be a single valid email address. Nothing was saved.</p><% } %>
 <% if (locals.test) { %>
   <p class="alert <%= test.ok ? 'alert-ok' : 'alert-error' %>">
     <% if (test.ok) { %><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 5 5L19 7"/></svg>
@@ -108,11 +109,15 @@
 
 <div class="card">
   <h2>Email (invoice sending)</h2>
-  <p class="muted">When a job completes, its invoice is emailed automatically to the site's
-    billing email (set per-site on the Properties page). Configure any SMTP account below —
-    a normal mailbox (Gmail, Office 365, etc. — usually needs an "app password") or an SMTP
-    relay from your host/provider both work.</p>
+  <p class="muted">When a manager or admin approves a job report, its invoice is generated from
+    the site's set price and emailed (PDF attached) to the invoice recipient below. Configure any
+    SMTP account below — a normal mailbox (Gmail, Office 365, etc. — usually needs an "app
+    password") or an SMTP relay from your host/provider both work.</p>
   <form method="post" action="/admin/settings" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+    <label class="span2">Send invoices to
+      <input type="email" name="invoice_recipient_email"
+        value="<%= settings.invoice_recipient_email || defaultInvoiceRecipient %>"
+        placeholder="<%= defaultInvoiceRecipient %>"></label>
     <label>SMTP host
       <input type="text" name="smtp_host" value="<%= settings.smtp_host || '' %>" placeholder="smtp.gmail.com"></label>
     <label>Port

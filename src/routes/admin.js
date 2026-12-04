@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const { parseSiteUpload } = require('../siteImport');
 const { q, q1, withTransaction } = require('../db');
-const { requireRole } = require('../auth');
+const { requireRole, ROLES } = require('../auth');
 const { logActivity } = require('../activity');
 const { sendRemindersForDate } = require('../reminders');
 const { asyncHandler } = require('../asyncHandler');
@@ -234,7 +234,7 @@ router.get('/users', requireRole(), asyncHandler(async (req, res) => {
 
 router.post('/users', requireRole(), asyncHandler(async (req, res) => {
   const { name, email, password, role, phone } = req.body;
-  if (!(name || '').trim() || !(email || '').trim() || !password || !['admin', 'supervisor', 'gardener'].includes(role)) {
+  if (!(name || '').trim() || !(email || '').trim() || !password || !ROLES.includes(role)) {
     return res.redirect('/admin/users?error=invalid');
   }
   if (String(password).length < 8) return res.redirect('/admin/users?error=weak');
@@ -266,7 +266,7 @@ router.post('/users/:id/update', requireRole(), asyncHandler(async (req, res) =>
   const existing = await q1('SELECT id, role, active FROM users WHERE id = $1', [id]);
   if (!existing) return res.redirect('/admin/users');
   const { name, email, role, phone } = req.body;
-  if (!(name || '').trim() || !(email || '').trim() || !['admin', 'supervisor', 'gardener'].includes(role)) {
+  if (!(name || '').trim() || !(email || '').trim() || !ROLES.includes(role)) {
     return res.redirect('/admin/users?error=invalid');
   }
   if (existing.role === 'admin' && existing.active && role !== 'admin' && await activeAdminCountExcluding(id) === 0) {
@@ -325,7 +325,9 @@ router.post('/users/:id/toggle', requireRole(), asyncHandler(async (req, res) =>
 
 // --- App settings (OneDrive archiving, invoice letterhead): admin only ---
 
-const { getSettings, setSetting, INVOICE_SETTING_KEYS } = require('../settings');
+const {
+  getSettings, setSetting, INVOICE_SETTING_KEYS, INVOICE_RECIPIENT_KEY, DEFAULT_INVOICE_RECIPIENT,
+} = require('../settings');
 const { testConnection: testOneDrive, SETTING_KEYS: ONEDRIVE_SETTING_KEYS } = require('../onedrive');
 const { testConnection: testEmail, SETTING_KEYS: EMAIL_SETTING_KEYS } = require('../email');
 const { testConnection: testPiq, SETTING_KEYS: PIQ_SETTING_KEYS } = require('../propertyiq');
@@ -335,18 +337,34 @@ const { upload: imageUpload } = require('../upload');
 // Settings whose masked placeholder ('********') means "leave as-is, don't
 // overwrite the stored secret" — mirrors the onedrive_client_secret pattern.
 const MASKED_SETTING_KEYS = new Set(['onedrive_client_secret', 'invoice_payment_details', 'smtp_password', 'piq_client_secret']);
-const ALL_SETTING_KEYS = [...ONEDRIVE_SETTING_KEYS, ...INVOICE_SETTING_KEYS, ...EMAIL_SETTING_KEYS, ...PIQ_SETTING_KEYS];
+const ALL_SETTING_KEYS = [
+  ...ONEDRIVE_SETTING_KEYS, ...INVOICE_SETTING_KEYS, INVOICE_RECIPIENT_KEY, ...EMAIL_SETTING_KEYS, ...PIQ_SETTING_KEYS,
+];
+
+// Shown as the "Send invoices to" value until an admin saves another address.
+router.use('/settings', (req, res, next) => {
+  res.locals.defaultInvoiceRecipient = DEFAULT_INVOICE_RECIPIENT;
+  next();
+});
 
 router.get('/settings', requireRole(), asyncHandler(async (req, res) => {
   const [settings, branding] = await Promise.all([getSettings(ALL_SETTING_KEYS), getBranding()]);
   res.render('admin/settings', {
-    title: 'Settings', settings, branding,
+    title: 'Settings', settings, branding, settingsError: req.query.error || null,
     saved: req.query.saved, brandingError: req.query.brandingError || null, test: null, emailTest: null, piqTest: null,
   });
 }));
 
 router.post('/settings', requireRole(), asyncHandler(async (req, res) => {
+  // Each settings card is its own form, so only save the keys that were
+  // actually submitted — a card's Save must not blank out the other cards'
+  // settings (or their stored secrets). Every card posts all fields it owns.
+  const recipient = (req.body[INVOICE_RECIPIENT_KEY] || '').trim();
+  if (recipient && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(recipient)) {
+    return res.redirect('/admin/settings?error=recipient');
+  }
   for (const key of ALL_SETTING_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(req.body, key)) continue;
     const value = (req.body[key] || '').trim();
     // Leave the stored secret untouched when the masked placeholder comes back.
     if (MASKED_SETTING_KEYS.has(key) && value === '********') continue;

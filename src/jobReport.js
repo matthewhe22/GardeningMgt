@@ -1,12 +1,13 @@
 /**
- * Email the job completion report to every active admin.
+ * Email the job completion report to every active admin and manager (the
+ * reviewers who approve it) who has job report emails turned on.
  *
  * Each email has an HTML summary (scope of duties with tick / comment / photo
  * count, plus a link to the online report) and the full self-contained report
  * (all photos embedded) attached as an .html file. Best-effort: failures are
  * logged and never block job completion. Sent through the SMTP server set up
  * on the admin Settings page; falls back to Resend (RESEND_API_KEY +
- * RESEND_FROM) when SMTP isn't configured. One message goes to all admins.
+ * RESEND_FROM) when SMTP isn't configured. One message goes to all reviewers.
  */
 const { q } = require('./db');
 const { loadReportData, renderReportHtml } = require('./report');
@@ -69,7 +70,7 @@ async function emailJobReport(visitId, baseUrl = '') {
   try {
     const useSmtp = !!(await smtpConfig());
     if (!useSmtp && !emailConfigured()) return 0;
-    const admins = (await q("SELECT email FROM users WHERE role = 'admin' AND active AND receive_job_reports ORDER BY id"))
+    const admins = (await q("SELECT email FROM users WHERE role IN ('admin','manager') AND active AND receive_job_reports ORDER BY id"))
       .filter((a) => deliverable(a.email));
     if (!admins.length) return 0;
     const d = await loadReportData(visitId);
@@ -101,7 +102,7 @@ async function emailJobReport(visitId, baseUrl = '') {
       }
     }
     await logActivity(null, sent ? 'report.email' : 'report.email_failed', 'visit', v.id,
-      sent ? `Emailed job #${v.id} report to ${sent}/${to.length} admin(s)`
+      sent ? `Emailed job #${v.id} report to ${sent}/${to.length} reviewer(s)`
         : `Emailing job #${v.id} report failed (see server logs)`);
     return sent;
   } catch (e) {
