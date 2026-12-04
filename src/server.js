@@ -3,8 +3,9 @@ const crypto = require('crypto');
 const express = require('express');
 const cookieSession = require('cookie-session');
 
-const { q1, pool, ready, dbPoolerRisk } = require('./db');
+const { q, q1, pool, ready, dbPoolerRisk } = require('./db');
 const { currentUser, requireLogin, isStaff, isManager, denyManager } = require('./auth');
+const { canSeeIssue } = require('./access');
 const { sendRemindersForDate, pruneOldRecords } = require('./reminders');
 const { asyncHandler } = require('./asyncHandler');
 const { csrfProtection } = require('./csrf');
@@ -70,6 +71,7 @@ app.get('/health', asyncHandler(async (req, res) => {
   }
 }));
 
+const UPLOAD_ORIGINS = storage.directUploads() ? storage.uploadOrigins().map((o) => ` ${o}`).join('') : '';
 // Baseline security headers. The only external origin is the OpenStreetMap
 // tile server, used for the job-location map snapshot (img-src only).
 app.use((req, res, next) => {
@@ -78,6 +80,8 @@ app.use((req, res, next) => {
   res.set('Referrer-Policy', 'same-origin');
   res.set('Content-Security-Policy',
     "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; " +
+    // Job photos are PUT straight to the object-storage bucket (presigned URLs).
+    `connect-src 'self'${UPLOAD_ORIGINS}; ` +
     "style-src 'self' 'unsafe-inline'; " +
     "script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'");
   if (isProdHttps) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -156,16 +160,40 @@ app.get('/cron/reminders', asyncHandler(async (req, res) => {
     return res.status(401).json({ ok: false });
   }
   const today = businessToday();
-  const [sent, rolled] = [await sendRemindersForDate(today), await require('./reminders').backfillSchedules()];
-  const pruned = await pruneOldRecords();
+  // Each step runs on its own: one failing (a provider down, a slow query)
+  // must not skip the rest — Vercel doesn't retry a cron run. Failures are
+  // logged and recorded in the activity log so they're visible in the app.
+  const result = { ok: true, date: today };
+  const failed = [];
+  const step = async (name, fn) => {
+    try { result[name] = await fn(); } catch (e) {
+      failed.push(name);
+      console.error(`[cron] ${name} failed:`, e);
+    }
+  };
+  await step('sent', () => sendRemindersForDate(today));
+  await step('rolled', () => require('./reminders').backfillSchedules());
+  await step('pruned', () => pruneOldRecords());
   // Geocode a bounded batch of properties still missing coordinates (e.g.
   // from a spreadsheet import that intentionally skipped geocoding inline —
   // see routes/admin.js). Rate-limited the same as the manual "Find missing
   // coordinates" button; running daily via cron means a large import fills in
   // over a few days without ever risking a request timeout.
-  const { geocodeMissingBatch } = require('./geocode');
-  const geocoded = await geocodeMissingBatch(Number(process.env.GEOCODE_BATCH || 5));
-  res.json({ ok: true, date: today, sent, rolled, pruned, geocoded });
+  await step('geocoded', () => require('./geocode').geocodeMissingBatch(Number(process.env.GEOCODE_BATCH || 5)));
+  // Unfinished direct photo uploads (dropped connections) left under pending/.
+  await step('sweptUploads', () => storage.sweepPending());
+  // Photos in the bucket that no database row refers to any more.
+  await step('sweptOrphans', () => storage.sweepOrphans(q));
+  // Copy new photo originals to the off-site backup bucket (time-boxed).
+  await step('photoBackup', () => require('./photoBackup').backupPhotos(q, { maxMs: 20000 }));
+  if (failed.length) {
+    result.failed = failed;
+    try {
+      await require('./activity').logActivity(null, 'system.cron_failed', null, null,
+        `Daily job: ${failed.join(', ')} failed (see server logs)`);
+    } catch (_) { /* logging is best-effort */ }
+  }
+  res.json(result);
 }));
 
 // CSRF protection on all state-changing requests (after session is set up).
@@ -173,21 +201,21 @@ app.use(csrfProtection);
 
 // Photos are stored in the database; stream them out by filename key.
 // Access mirrors the gallery's visibility rules so a gardener can't read
-// another gardener's private visit photos by guessing the filename: staff see
-// everything; everyone else sees shared photos, their own uploads, photos on a
-// visit assigned to them, and any issue photo (issues are team-wide).
+// another gardener's photos by guessing the filename: staff see everything; a
+// gardener sees their own uploads, photos on a visit assigned to them, and
+// photos on issues they can see (src/access.js).
 // An OC manager sees only photos from their own sites' jobs (plus the global
 // scope-library reference photos), nothing team-wide.
-function photoAllowed(u, photo) {
+async function photoAllowed(u, photo) {
   if (isManager(u)) {
     return photo.library_scope_id != null
       || (photo.visit_manager_ids || []).includes(u.id)
       || (photo.scope_manager_ids || []).includes(u.id);
   }
-  return isStaff(u) || photo.shared || photo.uploaded_by === u.id
-    || photo.gardener_id === u.id || photo.issue_id != null
+  return isStaff(u) || photo.uploaded_by === u.id || photo.gardener_id === u.id
     // Scope-of-duties standard (reference) photos are team-wide.
-    || photo.job_scope_id != null || photo.library_scope_id != null;
+    || photo.job_scope_id != null || photo.library_scope_id != null
+    || (photo.issue_id != null && await canSeeIssue(u, photo.issue_id));
 }
 
 // The OC managers of the site a photo belongs to — via its visit, or via the
@@ -207,23 +235,40 @@ app.get('/uploads/:filename', requireLogin, asyncHandler(async (req, res) => {
     FROM photos ph ${PHOTO_MANAGER_JOINS}
     WHERE ph.filename = $1`, [req.params.filename]);
   if (!photo) return res.status(404).end();
-  if (!photoAllowed(res.locals.user, photo)) return res.status(404).end();
-  res.set('Content-Type', photo.mime);
-  // Filenames are unique, immutable content keys, so the browser can keep them
-  // for a long time and never re-fetch — repeat photo views become instant.
-  res.set('Cache-Control', 'private, max-age=31536000, immutable');
+  if (!(await photoAllowed(res.locals.user, photo))) return res.status(404).end();
+  // Filenames are unique, immutable content keys, so the browser can keep a
+  // photo for a long time and never re-fetch it — but only a real photo: an
+  // error must not be cached, or one storage hiccup leaves that photo broken
+  // in the browser for a year.
+  const cacheForever = () => {
+    res.set('Content-Type', photo.mime);
+    res.set('Cache-Control', 'private, max-age=31536000, immutable');
+  };
   // Photos stored in object storage keep an empty `data` buffer — stream those
   // from the bucket (through the function, so the auth check above still gates
   // access); inline bytes are sent directly.
-  if (storage.enabled() && photo.data && photo.data.length === 0) {
-    try {
-      const body = await storage.getObjectStream(req.params.filename);
-      body.on('error', () => { if (!res.headersSent) res.status(502).end(); });
-      return body.pipe(res);
-    } catch (e) {
-      return res.status(404).end();
+  if (photo.data && photo.data.length === 0) {
+    if (!storage.enabled()) {
+      console.error(`[uploads] ${req.params.filename} is in object storage but S3_BUCKET is not set`);
+      return res.status(503).set('Cache-Control', 'no-store').end();
     }
+    let body;
+    try {
+      body = await storage.getObjectStream(req.params.filename);
+    } catch (e) {
+      const missing = e && (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404);
+      console.error(`[uploads] ${req.params.filename}: ${e.name || ''} ${e.message}`);
+      return res.status(missing ? 404 : 502).set('Cache-Control', 'no-store').end();
+    }
+    cacheForever();
+    // A stream that fails part-way must end the response, not leave it hanging.
+    body.on('error', (e) => {
+      console.error(`[uploads] ${req.params.filename} stream: ${e.message}`);
+      res.destroy(e);
+    });
+    return body.pipe(res);
   }
+  cacheForever();
   res.send(photo.data);
 }));
 
@@ -239,7 +284,7 @@ app.get('/uploads/:filename/thumb', requireLogin, asyncHandler(async (req, res) 
     FROM photos ph ${PHOTO_MANAGER_JOINS}
     WHERE ph.filename = $1`, [req.params.filename]);
   if (!photo) return res.status(404).end();
-  if (!photoAllowed(res.locals.user, photo)) return res.status(404).end();
+  if (!(await photoAllowed(res.locals.user, photo))) return res.status(404).end();
   if (!photo.thumb_data || photo.thumb_data.length === 0) {
     return res.redirect(`/uploads/${encodeURIComponent(req.params.filename)}`);
   }
@@ -277,6 +322,13 @@ app.use((err, req, res, next) => {
   // (instead of a dead-end error page the gardener has to navigate back from).
   const uploadErr = err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT';
   const onVisit = req.method === 'POST' && /^\/visits\/(\d+)\//.exec(req.path);
+  // The photo upload endpoints are called by fetch() and expect JSON back.
+  if (req.method === 'POST' && /^\/visits\/\d+\/photo(\/(presign|complete))?$/.test(req.path)) {
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'That photo is too large.'
+      : err.code === 'EBADCSRFTOKEN' ? 'Your session expired. Reload the page and try again.'
+        : uploadErr ? 'That file is not a supported photo.' : 'Upload failed. Please try again.';
+    return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : err.status || (uploadErr ? 400 : 500)).json({ ok: false, error: msg });
+  }
   if (uploadErr && onVisit) {
     const item = /\/scope\/(\d+)/.exec(req.path);
     return res.redirect(`/visits/${onVisit[1]}?error=upload${item ? `&item=${item[1]}` : ''}`);
