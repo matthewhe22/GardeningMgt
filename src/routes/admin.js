@@ -79,7 +79,8 @@ router.get('/reminders', requireRole('supervisor'), asyncHandler(async (req, res
 // --- Properties / sites: supervisors and admins ---
 
 // A site's OC managers (zero or more ticked checkboxes, any of whom can
-// approve): each must be an active manager account. A site's current
+// approve): each must be an active manager or admin account (an admin can be
+// named as a site's OC manager too, e.g. while the team is being set up). A site's current
 // managers stay valid even if since disabled, so editing another field
 // doesn't silently unassign them (same rule as a visit's gardener).
 async function parseManagerIds(raw, currentIds = []) {
@@ -88,7 +89,7 @@ async function parseManagerIds(raw, currentIds = []) {
   const ids = [...new Set(list)];
   const toCheck = ids.filter((id) => !currentIds.includes(id));
   if (toCheck.length) {
-    const found = await q("SELECT id FROM users WHERE id = ANY($1) AND role = 'manager' AND active", [toCheck]);
+    const found = await q("SELECT id FROM users WHERE id = ANY($1) AND role IN ('manager', 'admin') AND active", [toCheck]);
     if (found.length !== toCheck.length) return { ok: false };
   }
   return { ok: true, ids };
@@ -110,7 +111,7 @@ router.get('/properties', requireRole('supervisor'), asyncHandler(async (req, re
          COALESCE((SELECT json_agg(json_build_object('id', m.id, 'name', m.name, 'active', m.active) ORDER BY m.name)
            FROM property_managers pm JOIN users m ON m.id = pm.user_id WHERE pm.property_id = p.id), '[]') AS site_managers
        FROM properties p ORDER BY p.name`),
-    q("SELECT id, name, email FROM users WHERE role = 'manager' AND active ORDER BY name, email"),
+    q("SELECT id, name, email FROM users WHERE role IN ('manager', 'admin') AND active ORDER BY name, email"),
   ]);
   const missingCoords = properties.filter((p) => p.lat == null || p.lng == null).length;
   res.render('admin/properties', {
@@ -326,9 +327,9 @@ router.post('/users/:id/update', requireRole(), asyncHandler(async (req, res) =>
   try {
     await q(`UPDATE users SET name = $1, email = $2, role = $3, phone = $4 WHERE id = $5`,
       [name.trim(), email.trim().toLowerCase(), role, phone || null, id]);
-    // No longer a manager: release their sites so they show as unassigned
-    // (admins approve those until a new OC manager is set).
-    if (existing.role === 'manager' && role !== 'manager') {
+    // No longer a manager or admin: release their sites so they show as
+    // unassigned (admins approve those until a new OC manager is set).
+    if (['manager', 'admin'].includes(existing.role) && !['manager', 'admin'].includes(role)) {
       await q('DELETE FROM property_managers WHERE user_id = $1', [id]);
     }
   } catch (e) {

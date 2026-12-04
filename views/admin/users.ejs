@@ -44,7 +44,7 @@
       <td class="stack-main"><strong><%= u.name %></strong></td>
       <td class="muted" data-label="Email"><%= u.email %></td>
       <td data-label="Role"><span class="tag tag-<%= u.role %>"><%= u.role %></span>
-        <% if (u.role === 'manager') { %><br><a class="muted" href="/admin/properties"><%= u.managed_sites %> site<%= u.managed_sites === 1 ? '' : 's' %></a><% } %></td>
+        <% if (u.role === 'manager' || (u.role === 'admin' && u.managed_sites)) { %><br><a class="muted" href="/admin/properties"><%= u.managed_sites %> site<%= u.managed_sites === 1 ? '' : 's' %></a><% } %></td>
       <td class="muted" data-label="Phone"><%= u.phone || '' %></td>
       <td class="muted" data-label="Last login"><%= u.last_login_at ? fmtDateTime(u.last_login_at) : 'Never' %></td>
       <td data-label="Status"><%= u.active ? 'active' : 'disabled' %></td>

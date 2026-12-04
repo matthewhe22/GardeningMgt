@@ -1,7 +1,7 @@
 <%- include('../partials/header') %>
 <h1>Sites</h1>
 <% if (locals.error === 'manager') { %>
-  <p class="alert alert-error">One of those OC managers isn't an active manager account — pick another, or add them on the Users page. Nothing was saved.</p>
+  <p class="alert alert-error">One of those OC managers isn't an active manager or admin account — pick another, or add them on the Users page. Nothing was saved.</p>
 <% } %>
 
 <% if (locals.imported !== undefined && imported !== null) { %>
