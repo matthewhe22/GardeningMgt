@@ -1056,6 +1056,13 @@ svg { width: 1em; height: 1em; vertical-align: -0.125em; }
   border: 2px solid var(--border);
 }
 
+/* Not optimized yet: the planned order, as an outlined number. */
+.route-no.is-planned { background: #fff; color: var(--green-700); border: 2px solid var(--green-700); }
+.route-no.is-done { background: var(--green-100, #e3f1e6); color: var(--green-700); }
+.route-no.is-done svg { width: 15px; height: 15px; }
+.job-row.is-finished { opacity: 0.7; }
+.route-hint { margin: 0 0 8px; font-size: 0.85rem; }
+
 .route-list { padding-left: 0; margin: 16px 0 0; counter-reset: stop; list-style: none; }
 .route-list li {
   position: relative;
@@ -1432,6 +1439,14 @@ select, input[type="date"], input[type="text"], input[type="email"], input[type=
 .next-stop-card p { margin: 0 0 8px; }
 .next-stop-card .btn-row { margin: 0; }
 
+/* The job's action bar summary: short pieces that wrap instead of one long
+   line, so nothing is cut off on a narrow phone. */
+.cta-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.cta-note .cta-warn { flex-basis: 100%; }
+/* "Next: <long item title> →": shorten the title, keep the arrow. */
+.cta-next { display: inline-flex; max-width: 100%; min-width: 0; gap: 0.3em; white-space: nowrap; }
+.cta-next-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
 @media (max-width: 767px) {
   .mobile-sticky-cta {
     position: fixed;
@@ -1462,11 +1477,9 @@ select, input[type="date"], input[type="text"], input[type="email"], input[type=
      Error messages are capped and scroll, so the bar never covers most of
      the screen (the full checklist is on the page above). */
   .mobile-sticky-cta { max-height: 45vh; overflow-y: auto; padding: 8px 12px; }
-  .mobile-sticky-cta .cta-note {
-    font-size: 0.8rem; margin: 0 0 6px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .mobile-sticky-cta .cta-note br, .mobile-sticky-cta .cta-note br + .muted { display: none; }
+  .mobile-sticky-cta .cta-note { font-size: 0.8rem; margin: 0 0 6px; line-height: 1.35; }
+  /* The "Next" button already says to upload photos. */
+  .mobile-sticky-cta .cta-note .cta-warn { display: none; }
   .mobile-sticky-cta .alert { font-size: 0.8rem; padding: 6px 10px; margin: 0 0 6px; }
   .mobile-sticky-cta .confirm-line { margin: 0 0 6px; font-size: 0.85rem; }
   .mobile-sticky-cta .btn-block { min-height: 48px; }

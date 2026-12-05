@@ -450,4 +450,24 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     const titles = (await q('SELECT title FROM job_scopes WHERE job_id = $1 ORDER BY position', [priced.jobId])).map((x) => x.title);
     assert.deepStrictEqual(titles, ['Mow lawns', 'Trim hedges', 'Weed beds']);
   });
+
+  await t.test("a gardener's Today lists work to do first, numbered, and finished jobs last", async () => {
+    const { today } = require('../../src/time');
+    const gId = await ensureUser(`pr-g-${run}@pr-test.dev`, 'Pr Gardener', 'gardener');
+    const g = await login(`pr-g-${run}@pr-test.dev`);
+    const s = await site('Today Order', 100);
+    const mk = (status, routeOrder, window) => q1(`INSERT INTO visits (job_id, property_id, gardener_id, scheduled_date, status, route_order, time_window)
+      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [s.jobId, s.id, gId, today(), status, routeOrder, window]);
+    const done = await mk('completed', 1, '07:00-08:00');
+    const later = await mk('scheduled', null, '13:00-14:00');
+    const running = await mk('in_progress', null, '09:00-10:00');
+    const html = (await g.agent.get('/')).text;
+    const order = [...html.matchAll(/class="job-row[^"]*" href="\/visits\/(\d+)"/g)].map((m) => Number(m[1]))
+      .filter((id) => [done.id, later.id, running.id].includes(id));
+    assert.deepStrictEqual(order, [running.id, later.id, done.id]);
+    assert.match(html, /route-no is-planned"[^>]*>1</);
+    assert.match(html, /route-no is-planned"[^>]*>2</);
+    assert.match(html, /job-row is-finished" href="\/visits\/\d+">\s*<span class="route-no is-done"/);
+    assert.match(html, /1 of 3 done/);
+  });
 });

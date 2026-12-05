@@ -22,7 +22,11 @@ router.get('/', asyncHandler(async (req, res) => {
     JOIN properties p ON p.id = v.property_id
     LEFT JOIN users u ON u.id = v.gardener_id
     WHERE v.scheduled_date = $1 ${staff ? '' : 'AND v.gardener_id = $2'}
-    ORDER BY COALESCE(v.route_order, 999), v.time_window`,
+    -- Work still to do first (a running job on top), finished ones last;
+    -- within each, the route order.
+    ORDER BY CASE v.status WHEN 'in_progress' THEN 0 WHEN 'scheduled' THEN 1
+      WHEN 'completed' THEN 2 WHEN 'approved' THEN 2 ELSE 3 END,
+      COALESCE(v.route_order, 999), v.time_window, v.id`,
       staff ? [today] : [today, me.id]),
     // Visits from before today that never got completed — these used to be
     // invisible from the landing page (only findable via the "Today &

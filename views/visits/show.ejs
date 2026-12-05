@@ -169,16 +169,17 @@
       <% if (['scope','photos','confirm','scopephotos'].includes(locals.flash)) { %>
         <p class="alert alert-error"><%= flash === 'scope' ? '⚠ ' + (checks.length - resolvedCount) + ' scope item(s) still need a tick or a comment.' : flash === 'scopephotos' ? '⚠ ' + missingPhotos + ' scope item(s) still need a photo. Every item needs at least one.' : flash === 'photos' ? '⚠ Add at least one photo first.' : '⚠ Tick the box below first.' %></p>
       <% } %>
-      <p class="cta-note"><% if (checks.length) { %>Checklist <strong><%= resolvedCount %>/<%= checks.length %></strong> · <% if (missingPhotos) { %><strong><%= missingPhotos %></strong> item(s) need a photo · <% } %><% } %><% if (tasksNoPhoto.length) { %><a href="#tasks"><strong><%= tasksNoPhoto.length %></strong> task(s) need a photo</a> · <% } %><strong><%= totalPhotos %></strong> photo(s) uploaded so far.
-        <% if (!totalPhotos && !checks.length) { %><br><span class="muted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> <a href="#photos">Upload your photos</a> before completing.</span><% } %></p>
+      <%# Short pieces that wrap, so nothing is cut off on a narrow phone. %>
+      <p class="cta-note"><% if (checks.length) { %><span>Checklist <strong><%= resolvedCount %>/<%= checks.length %></strong></span><% } %><% if (missingPhotos) { %><span><strong><%= missingPhotos %></strong> item<%= missingPhotos === 1 ? ' needs' : 's need' %> a photo</span><% } %><% if (tasksNoPhoto.length) { %><a href="#tasks"><strong><%= tasksNoPhoto.length %></strong> task<%= tasksNoPhoto.length === 1 ? '' : 's' %> need<%= tasksNoPhoto.length === 1 ? 's' : '' %> a photo</a><% } %><span><strong><%= totalPhotos %></strong> photo<%= totalPhotos === 1 ? '' : 's' %> uploaded</span>
+        <% if (!totalPhotos && !checks.length) { %><span class="muted cta-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> <a href="#photos">Upload your photos</a> before completing.</span><% } %></p>
       <% const nextCheck = checks.find((c) => !isResolved(c) || needsPhoto(c));
          const readyToComplete = !nextCheck && !tasksNoPhoto.length && (checks.length || totalPhotos); %>
       <% if (!readyToComplete && !staff) { %>
         <%# Until everything is in, the bar guides to what's left rather than offering Complete. %>
         <% if (nextCheck) { %>
-        <a class="btn btn-primary btn-block" href="?item=<%= nextCheck.id %>" data-open-item="<%= nextCheck.id %>">Next: <%= nextCheck.title %> →</a>
+        <a class="btn btn-primary btn-block" href="?item=<%= nextCheck.id %>" data-open-item="<%= nextCheck.id %>"><span class="cta-next">Next: <span class="cta-next-title"><%= nextCheck.title %></span> →</span></a>
         <% } else if (tasksNoPhoto.length) { %>
-        <a class="btn btn-primary btn-block" href="#tasks">Next: photo for “<%= tasksNoPhoto[0].title %>” →</a>
+        <a class="btn btn-primary btn-block" href="#tasks"><span class="cta-next">Next: <span class="cta-next-title">photo for “<%= tasksNoPhoto[0].title %>”</span> →</span></a>
         <% } else { %>
         <a class="btn btn-primary btn-block" href="#photos">Next: upload your photos →</a>
         <% } %>
@@ -320,7 +321,7 @@
     <h2>Tasks</h2>
     <table class="table table-tasks">
       <% tasks.forEach(t => { %>
-      <tr>
+      <tr id="task-<%= t.id %>">
         <td class="task-main">
           <div class="task-title-line">
             <strong><%= t.title %></strong>

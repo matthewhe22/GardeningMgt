@@ -52,11 +52,23 @@
         <p>No visits scheduled for today.</p>
       </div>
     <% } else { %>
+    <% const isOpen = (v) => ['scheduled', 'in_progress'].includes(v.status);
+       const unrouted = todayVisits.filter((v) => isOpen(v) && !v.route_order).length;
+       let stop = 0; %>
+    <% if (!staff && unrouted && todayVisits.filter(isOpen).length > 1) { %>
+      <p class="muted route-hint">Numbers show the planned order. Tap <strong>Optimize my day</strong> for the shortest drive.</p>
+    <% } %>
     <div class="job-list">
       <% todayVisits.forEach(v => { %>
-      <a class="job-row" href="/visits/<%= v.id %>">
-        <% if (v.route_order) { %>
+      <a class="job-row<%= isOpen(v) ? '' : ' is-finished' %>" href="/visits/<%= v.id %>">
+        <% if (['completed', 'approved'].includes(v.status)) { %>
+          <span class="route-no is-done" title="Done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 5 5L19 7"/></svg><span class="sr-only">Done</span></span>
+        <% } else if (!isOpen(v)) { %>
+          <span class="route-no unrouted" aria-hidden="true"></span>
+        <% } else if (v.route_order) { stop = Math.max(stop, v.route_order); %>
           <span class="route-no"><%= v.route_order %></span>
+        <% } else if (!staff) { stop++; %>
+          <span class="route-no is-planned" title="Planned order (not optimized yet)"><%= stop %></span>
         <% } else { %>
           <span class="route-no unrouted" title="Not yet on an optimized route" aria-hidden="true"></span>
         <% } %>

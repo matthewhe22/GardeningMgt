@@ -13,8 +13,21 @@ function onWindow(type, fn) {
   teardown.push(() => window.removeEventListener(type, fn));
 }
 
+// Per-element wiring is registered with onEach() and applied by enhance(), so
+// a part of the page swapped in after a save (see softUpdate) gets the same
+// behaviour as the first load. enhance(document) runs at the end of this file.
+const enhancers = [];
+function onEach(sel, fn) { enhancers.push([sel, fn]); }
+function enhance(root) {
+  for (const [sel, fn] of enhancers) {
+    const els = [...root.querySelectorAll(sel)];
+    if (root.matches && root.matches(sel)) els.unshift(root);
+    els.forEach(fn);
+  }
+}
+
 // Signing out: forget the job pages kept for offline use on this device.
-document.querySelectorAll('form[action^="/logout"]').forEach((form) => {
+onEach('form[action^="/logout"]', (form) => {
   form.addEventListener('submit', () => {
     try { if (window.caches) caches.delete('gmgt-pages-v1'); } catch (_) { /* ignore */ }
     try {
@@ -27,7 +40,7 @@ document.querySelectorAll('form[action^="/logout"]').forEach((form) => {
 
 // --- CSRF: inject the session token into every same-origin POST form ---
 const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || '';
-document.querySelectorAll('form').forEach((form) => {
+onEach('form', (form) => {
   if ((form.method || '').toLowerCase() !== 'post') return;
   if (!form.querySelector('input[name="_csrf"]')) {
     const i = document.createElement('input');
@@ -55,7 +68,7 @@ document.querySelectorAll('form').forEach((form) => {
 // 'submit' event (a long-standing DOM quirk), which would let these forms
 // (e.g. the task-status <select>) silently skip the offline-safe submit
 // handling installed further down this file.
-document.querySelectorAll('[data-autosubmit]').forEach((el) => {
+onEach('[data-autosubmit]', (el) => {
   el.addEventListener('change', () => {
     if (!el.form) return;
     if (el.form.requestSubmit) el.form.requestSubmit();
@@ -66,7 +79,7 @@ document.querySelectorAll('[data-autosubmit]').forEach((el) => {
 // --- Confirm destructive actions (forms/links marked data-confirm) ---
 // Registered before the double-submit guard so a cancelled confirm also
 // prevents the button from being disabled.
-document.querySelectorAll('[data-confirm]').forEach((el) => {
+onEach('[data-confirm]', (el) => {
   const msg = el.getAttribute('data-confirm') || 'Are you sure?';
   const evt = el.tagName === 'FORM' ? 'submit' : 'click';
   el.addEventListener(evt, (e) => { if (!window.confirm(msg)) e.preventDefault(); });
@@ -101,7 +114,7 @@ document.querySelectorAll('[data-confirm]').forEach((el) => {
 
 // --- Auto-submit: selects / file inputs with class "auto-submit" ---
 // (Inline onchange handlers are blocked by the Content-Security-Policy.)
-document.querySelectorAll('.auto-submit').forEach((el) => {
+onEach('.auto-submit', (el) => {
   el.addEventListener('change', () => {
     if (el.type === 'file' && !el.files.length) return;
     if (el.form) (el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit());
@@ -109,13 +122,13 @@ document.querySelectorAll('.auto-submit').forEach((el) => {
 });
 
 // --- "Select all" checkboxes: <input type=checkbox data-select-all=".selector"> ---
-document.querySelectorAll('input[data-select-all]').forEach((all) => {
+onEach('input[data-select-all]', (all) => {
   const items = () => document.querySelectorAll(all.dataset.selectAll);
   all.addEventListener('change', () => items().forEach((i) => { i.checked = all.checked; }));
 });
 
 // --- Show how many photos were picked on "📷 Add photo" buttons ---
-document.querySelectorAll('input[type=file].file-count').forEach((input) => {
+onEach('input[type=file].file-count', (input) => {
   const label = input.closest('label');
   if (!label) return;
   const textNode = [...label.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
@@ -153,17 +166,18 @@ document.querySelectorAll('input[type=file].file-count').forEach((input) => {
 // (no separate Save tap to forget). Not for the change event the uploader
 // fires itself to show a refused photo (gmgtRestoring), which would otherwise
 // retry in a loop.
-document.querySelectorAll('form[data-photo-autoupload] input[type=file]').forEach((input) => {
+onEach('form[data-photo-autoupload] input[type=file]', (input) => {
   input.addEventListener('change', () => {
     const form = input.form;
     if (!form || !input.files || !input.files.length) return;
     if (form.dataset.gmgtRestoring === '1' || form.dataset.gmgtSubmitting === '1') return;
+    form.dataset.gmgtViaPhoto = '1'; // keep this item open afterwards (see softUpdate)
     if (form.requestSubmit) form.requestSubmit(); else form.submit();
   });
 });
 
 // --- Ticking "Done" saves the item straight away ---
-document.querySelectorAll('input[data-tick-save]').forEach((box) => {
+onEach('input[data-tick-save]', (box) => {
   box.addEventListener('change', () => {
     const form = box.form;
     if (!form) return;
@@ -175,7 +189,7 @@ document.querySelectorAll('input[data-tick-save]').forEach((box) => {
 });
 
 // --- Prevent double-submit: disable submit buttons once a form is submitted ---
-document.querySelectorAll('form').forEach((form) => {
+onEach('form', (form) => {
   form.addEventListener('submit', (e) => {
     if (e.defaultPrevented) return; // e.g. a confirm() was cancelled
     const btn = form.querySelector('button[type="submit"], button:not([type])');
@@ -265,12 +279,13 @@ function hideNetError(form) {
 
 function reEnableSubmit(form) {
   delete form.dataset.gmgtSubmitting;
+  delete form.dataset.gmgtViaPhoto;
   const btn = form.querySelector('button[type="submit"], button:not([type])');
   if (btn) { btn.disabled = false; delete btn.dataset.busy; }
 }
 
 // On load: offer to restore any draft that matches a POST form on this page.
-document.querySelectorAll('form').forEach((form) => {
+onEach('form', (form) => {
   if ((form.method || '').toLowerCase() !== 'post') return;
   const key = draftKeyFor(form);
   let saved = null;
@@ -642,9 +657,82 @@ async function saveScopeFieldsOnly(form) {
   } catch (_) { return false; }
 }
 
+// --- Update the job page in place after a save (no full reload) ---------
+// Photos, ticks and comments on a job used to reload the whole page each
+// time (about 0.6s on a phone, and the scroll jumped). Instead, take the page
+// the server sent back and swap in just the parts that changed: the item or
+// task row that was saved, the checklist header and the action bar. Anything
+// else on the page (a comment being typed, another photo still uploading)
+// is left alone. Returns false when the page doesn't have those parts, so
+// the caller falls back to a reload.
+function softUpdate(html, selectors) {
+  let doc;
+  try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (_) { return false; }
+  const pairs = [];
+  for (const sel of selectors) {
+    const cur = document.querySelector(sel);
+    const next = doc.querySelector(sel);
+    if (!cur || !next) return false;
+    pairs.push([cur, next]);
+  }
+  for (const [cur, next] of pairs) {
+    const node = document.importNode(next, true);
+    if (cur.tagName === 'DETAILS') node.open = cur.open;
+    // Keep a ticked "All work and photos are done" box ticked.
+    const ticked = cur.querySelector('input[name="confirm_photos"]');
+    const tick = node.querySelector('input[name="confirm_photos"]');
+    if (ticked && tick) tick.checked = ticked.checked;
+    cur.replaceWith(node);
+    enhance(node);
+  }
+  fitCtaSpacer();
+  return true;
+}
+// The parts of a job page a save can change, besides the saved item itself.
+const JOB_PAGE_PARTS = ['.timer-card', '#scope > h2', '#scope > .progress'];
+function present(sel) { return !!document.querySelector(sel); }
+
+// After a checklist item is saved, the server redirects to ?item=<next> (the
+// next unfinished item) or ?item=complete. Swap the saved item and open the
+// next one, unless the save came from taking a photo: then the gardener is
+// still on this item, so it stays open where it is.
+function applyScopeSave(html, form, target) {
+  const item = form.closest('details.scope-item');
+  if (!item) return false;
+  const wasOpen = item.open;
+  const parts = ['#' + item.id].concat(JOB_PAGE_PARTS.filter(present));
+  if (!softUpdate(html, parts)) return false;
+  const viaPhoto = form.dataset.gmgtViaPhoto === '1';
+  const saved = document.getElementById(item.id);
+  const nextId = target.searchParams.get('item');
+  if (viaPhoto || !nextId) { if (saved) saved.open = wasOpen; return true; }
+  let el = null;
+  if (nextId === 'complete') el = document.querySelector('.timer-card form[action$="/timer/stop"]');
+  else el = document.getElementById('check-' + nextId);
+  if (el && el !== saved && saved) saved.open = false;
+  if (el) {
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  return true;
+}
+
+// After a task photo or other photo is uploaded, fetch the page again and
+// swap in the task row (or the photos card) and the action bar.
+function refreshAfterPhotos(form) {
+  const row = form.closest('tr[id]');
+  const box = form.closest('#photos');
+  const own = row ? '#' + row.id : box ? '#photos' : null;
+  if (!own) return Promise.resolve(false);
+  return fetch(location.pathname + location.search, { credentials: 'same-origin', cache: 'no-store' })
+    .then((res) => (res.ok && !res.redirected ? res.text() : null))
+    .then((html) => !!html && softUpdate(html, [own].concat(JOB_PAGE_PARTS.filter(present))))
+    .catch(() => false);
+}
+
 // Intercept every POST form submit: save a draft, send it via fetch, and
 // react to the outcome ourselves instead of letting the browser navigate.
-document.querySelectorAll('form').forEach((form) => {
+onEach('form', (form) => {
   if ((form.method || '').toLowerCase() !== 'post') return;
   form.addEventListener('submit', (e) => {
     if (e.defaultPrevented) return; // e.g. a data-confirm was cancelled
@@ -696,6 +784,15 @@ document.querySelectorAll('form').forEach((form) => {
             const section = form.closest('[id]');
             const hash = (section && !form.hasAttribute('data-scope-form')) ? '#' + section.id : '';
             const target = new URL(res.url, location.href);
+            // A checklist item saved: update it in place (only a plain
+            // ?item= redirect; ?error= etc. still load the page normally).
+            const onlyItem = [...target.searchParams.keys()].every((k) => k === 'item');
+            if (form.hasAttribute('data-scope-form') && target.origin === location.origin &&
+                target.pathname === location.pathname && onlyItem) {
+              return res.text().then((html) => {
+                if (!applyScopeSave(html, form, target)) window.location.href = target.href;
+              });
+            }
             const samePage = target.origin + target.pathname + target.search ===
               location.origin + location.pathname + location.search;
             if (samePage) {
@@ -744,7 +841,10 @@ document.querySelectorAll('form').forEach((form) => {
           return;
         }
         // A photos-only form has nothing left to post once its photos are up.
-        if (live && hadPhotos && !form.dataset.checkId) { clearDraft(form); window.location.reload(); return; }
+        if (live && hadPhotos && !form.dataset.checkId) {
+          clearDraft(form);
+          return refreshAfterPhotos(form).then((ok) => { if (!ok) window.location.reload(); });
+        }
         const bodyReady = isMultipart ? shrinkPhotos(new FormData(form))
           : Promise.resolve(new URLSearchParams(new FormData(form)));
         return sendForm(bodyReady);
@@ -757,7 +857,7 @@ document.querySelectorAll('form').forEach((form) => {
 // Field gardeners tap "Take photo"; this shows the
 // chosen photos right away so they can confirm before uploading. The upload
 // still works without JS — these are progressive enhancements only.
-document.querySelectorAll('form[data-upload]').forEach((form) => {
+onEach('form[data-upload]', (form) => {
   const inputs = form.querySelectorAll('input[type="file"]');
   const status = form.querySelector('[data-upload-status]');
   const previews = form.querySelector('[data-upload-previews]');
@@ -1029,7 +1129,6 @@ onWindow('resize', () => { if (!navigator.onLine) showNet(); });
   function snooze() { writeStore(SNOOZE_KEY, String(Date.now())); }
   function close() { if (banner) banner.remove(); banner = null; }
 })();
-})();
 
 // Phone "More" sheet: keep aria-expanded in step, open it from the keyboard,
 // and close it with Escape.
@@ -1046,20 +1145,20 @@ onWindow('resize', () => { if (!navigator.onLine) showNet(); });
     if (e.key === 'Escape' && toggle.checked) { toggle.checked = false; sync(); }
   });
   // Coming back with the Back button can restore the sheet open: close it.
-  window.addEventListener('pageshow', () => { toggle.checked = false; sync(); });
+  onWindow('pageshow', () => { toggle.checked = false; sync(); });
 })();
 
 
 
 // Leaving a job page with a photo that hasn't gone up yet: ask first.
-window.addEventListener('beforeunload', (e) => {
+onWindow('beforeunload', (e) => {
   const waiting = [...document.querySelectorAll('form[data-upload] input[type=file]')]
     .some((i) => i.files && i.files.length && i.form && i.form.dataset.gmgtSubmitting !== '1');
   if (waiting) { e.preventDefault(); e.returnValue = ''; }
 });
 
 // "Next: <item>" in the job's action bar: open that checklist item in place.
-document.querySelectorAll('a[data-open-item]').forEach((a) => {
+onEach('a[data-open-item]', (a) => {
   a.addEventListener('click', (e) => {
     const el = document.getElementById('check-' + a.dataset.openItem);
     if (!el) return; // fall back to the ?item= link
@@ -1068,3 +1167,6 @@ document.querySelectorAll('a[data-open-item]').forEach((a) => {
     el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
 });
+
+enhance(document);
+})();
