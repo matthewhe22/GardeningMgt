@@ -26,6 +26,12 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
 /** Public base URL for links in emails: APP_URL env, else the request's origin. */
 function baseUrlFrom(req) {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  // In production on Vercel, use the project's own domain rather than the
+  // request's Host header: a password-reset link must never point at a host
+  // the request made up.
+  if (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`;
+  }
   return req ? `${req.protocol}://${req.get('host')}` : '';
 }
 
