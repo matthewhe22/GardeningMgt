@@ -213,7 +213,7 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     assert.match(r.headers.location, /error=piqoff/);
   });
 
-  await t.test('PIQ sync: price per visit from transactions; a hand-set price is kept', async () => {
+  await t.test('PIQ sync: price per visit from building invoices; a hand-set price is kept', async () => {
     const http = require('http');
     const { setSetting } = require('../../src/settings');
     const piqCosts = require('../../src/piqCosts');
@@ -224,17 +224,32 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
         { date: new Date().toISOString().slice(0, 10), amount: '-$172.50', supplier: { name: 'Green Garden Co' } },
       ],
       'B-MANUAL': [{ date: new Date().toISOString().slice(0, 10), amount: -180, description: 'garden' }],
-      'B-NONE': [{ date: new Date().toISOString().slice(0, 10), amount: -500, description: 'Cleaning' }],
+      'B-NONE': [{ date: new Date().toISOString().slice(0, 10), amount: -500, supplierId: 502 }],
+      // Only a supplier id on the invoice: matched through /api/suppliers.
+      'B-BYID': [{ invoiceDate: new Date().toISOString().slice(0, 10), total: '99.00', supplierId: 501 }],
     };
     const asked = [];
+    let tokenBody = null;
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
       res.setHeader('content-type', 'application/json');
-      if (url.pathname === '/oauth/access_token') return res.end(JSON.stringify({ access_token: 'tok', expires_in: 3600 }));
-      const m = url.pathname.match(/^\/api\/buildings\/([^/]+)\/transactions$/);
-      if (m && req.headers.authorization === 'Bearer tok') {
-        asked.push(url.search);
-        return res.end(JSON.stringify({ data: url.searchParams.get('page') === '1' ? (txns[m[1]] || []) : [] }));
+      if (url.pathname === '/oauth/access_token' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        return req.on('end', () => {
+          tokenBody = { query: url.search, type: req.headers['content-type'], form: Object.fromEntries(new URLSearchParams(body)) };
+          res.end(JSON.stringify({ access_token: 'tok', expires_in: 3600 }));
+        });
+      }
+      if (req.headers.authorization !== 'Bearer tok') { res.statusCode = 401; return res.end('{}'); }
+      const page1 = url.searchParams.get('page') === '1';
+      if (url.pathname === '/api/suppliers') {
+        return res.end(JSON.stringify({ data: page1 ? [{ id: 501, name: 'Leafy Gardening Pty Ltd' }, { id: 502, name: 'Sparkle Cleaning' }] : [] }));
+      }
+      const m = url.pathname.match(/^\/api\/buildings\/([^/]+)\/invoices$/);
+      if (m) {
+        asked.push(url.pathname + url.search);
+        return res.end(JSON.stringify({ data: page1 ? (txns[m[1]] || []) : [] }));
       }
       res.statusCode = 404; res.end('{}');
     });
@@ -247,15 +262,22 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     const auto = await site('PiqAuto', null);
     const manual = await site('PiqManual', 120);
     const none = await site('PiqNone', null);
+    const byId = await site('PiqById', null);
     await q("UPDATE jobs SET fee_source = 'manual' WHERE id = $1", [manual.jobId]);
-    for (const [s, b] of [[auto, 'B-AUTO'], [manual, 'B-MANUAL'], [none, 'B-NONE']]) {
+    for (const [s, b] of [[auto, 'B-AUTO'], [manual, 'B-MANUAL'], [none, 'B-NONE'], [byId, 'B-BYID']]) {
       await q('UPDATE properties SET piq_building_id = $1 WHERE id = $2', [b, s.id]);
     }
 
-    const counts = await piqCosts.syncAll({ onlyJobIds: [auto.jobId, manual.jobId, none.jobId] });
+    const counts = await piqCosts.syncAll({ onlyJobIds: [auto.jobId, manual.jobId, none.jobId, byId.jobId] });
     assert.deepStrictEqual(
-      [counts.updated, counts.suggested, counts.nodata, counts.failed], [1, 1, 1, 0], JSON.stringify(counts));
-    assert.ok(asked.every((qs) => /from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/.test(qs)), 'date range filled in');
+      [counts.updated, counts.suggested, counts.nodata, counts.failed], [2, 1, 1, 0], JSON.stringify(counts));
+    assert.ok(asked.length && asked.every((u) => /^\/api\/buildings\/B-[A-Z]+\/invoices\?number=200&page=\d$/.test(u)), asked.join(' '));
+    // The token is asked for as PIQ documents it: a form body, nothing secret in the URL.
+    assert.strictEqual(tokenBody.query, '');
+    assert.match(tokenBody.type, /application\/x-www-form-urlencoded/);
+    assert.deepStrictEqual(tokenBody.form, { grant_type: 'client_credentials', client_id: 'cid', client_secret: 'secret', scope: 'buildings lots suppliers' });
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [byId.jobId])).gardening_fee), 99);
+    assert.match((await q1('SELECT piq_fee_note FROM jobs WHERE id = $1', [byId.jobId])).piq_fee_note, /Leafy Gardening/);
 
     const a = await q1('SELECT gardening_fee, fee_source, piq_fee FROM jobs WHERE id = $1', [auto.jobId]);
     assert.deepStrictEqual([Number(a.gardening_fee), a.fee_source, Number(a.piq_fee)], [172.5, 'piq', 172.5]);
@@ -264,7 +286,7 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
       'hand-set price kept, PIQ figure noted');
     const n = await q1('SELECT gardening_fee, piq_fee, piq_fee_note FROM jobs WHERE id = $1', [none.jobId]);
     assert.strictEqual(n.gardening_fee, null);
-    assert.match(n.piq_fee_note, /no gardening transactions/);
+    assert.match(n.piq_fee_note, /no gardening invoices/);
     const hist = await q1('SELECT source, new_fee FROM job_fee_history WHERE job_id = $1', [auto.jobId]);
     assert.deepStrictEqual([hist.source, Number(hist.new_fee)], ['piq', 172.5]);
 

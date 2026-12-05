@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   toAmount, pickAmount, pickDate, recordsOf, gardeningTransactions, perVisitPrice, monthsAgo,
+  supplierIdOf, supplierNameMap,
 } = require('../src/piqCosts');
 const { parsePrice } = require('../src/prices');
 
@@ -89,4 +90,18 @@ test('parsePrice: blank clears, junk is rejected, money is rounded to cents', ()
   assert.strictEqual(parsePrice('abc'), undefined);
   assert.strictEqual(parsePrice('-5'), undefined);
   assert.strictEqual(parsePrice('1000000'), undefined);
+});
+
+test('supplier ids on invoices are matched to supplier names', () => {
+  assert.strictEqual(supplierIdOf({ supplierId: 7 }), '7');
+  assert.strictEqual(supplierIdOf({ supplier: { id: 8, name: 'X' } }), '8');
+  assert.strictEqual(supplierIdOf({ supplier: 9 }), '9');
+  assert.strictEqual(supplierIdOf({ description: 'x' }), null);
+  const names = supplierNameMap([{ id: 7, name: 'Leafy Gardening' }, { id: 8, companyName: 'Lift Co' }, { name: 'no id' }]);
+  assert.deepStrictEqual([...names], [['7', 'Leafy Gardening'], ['8', 'Lift Co']]);
+  const t = gardeningTransactions([
+    { invoiceDate: '2026-11-01', total: 88, supplierId: 7 },
+    { invoiceDate: '2026-11-02', total: 500, supplierId: 8 },
+  ], { keywords: ['garden'], from: '2026-06-01', supplierNames: names });
+  assert.deepStrictEqual(t, [{ date: '2026-11-01', amount: 88, label: 'Leafy Gardening' }]);
 });

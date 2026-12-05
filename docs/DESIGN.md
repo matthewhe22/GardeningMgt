@@ -113,16 +113,21 @@ form saves the whole list (only changed rows are written; form keys are
 Every change goes through `setPrice` (row locked, `job_fee_history` row,
 activity log). PropertyIQ sync: for each site, find its PIQ building (the saved
 `piq_building_id`, else a complete address match, which is then saved; admins
-can type the id), read its transactions for the last N months from a
-configurable endpoint (`{buildingId}`, `{from}`, `{to}`; paged), keep those
-whose supplier/account/description matches the gardening keywords, and work
-out $ per visit — the latest transaction (one transaction = one visit) or, in
+can type the id), read its invoices for the last N months from PIQ's
+documented `GET /api/buildings/{id}/invoices` (PropertyIQ API Summary V3; the
+path is a setting, paged with `number`/`page`, dates filtered here), keep those
+whose supplier/account/description — or supplier name from `GET /api/suppliers`
+when an invoice only carries a supplier id — matches the gardening keywords, and
+work out $ per visit — the latest invoice (one invoice = one visit) or, in
 monthly mode, the latest month's total ÷ the jobs completed that month. The
 figure is stored in `piq_fee`; it becomes the price unless the price was set
 by hand (`fee_source = 'manual'`), which is kept. The sync is time-boxed and
 resumes least-recently-synced first. **Preview** shows the raw records PIQ
 returns for one site and what the sync would make of them, saving nothing —
-the way to check the endpoint and field mapping against a real PIQ account.
+the way to check the field mapping against a real PIQ account (the vendor docs
+list endpoints but not fields). PIQ's OAuth token is requested as a
+form-encoded POST body (`grant_type=client_credentials`, scopes
+`buildings lots suppliers` by default), as the vendor's Postman collection does.
 
 ### Scope templates
 Admins keep one global library (≤20 items with standard photos) on

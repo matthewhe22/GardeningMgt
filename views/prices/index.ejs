@@ -13,7 +13,7 @@
 <% if (sync) { %>
   <p class="alert alert-ok">PropertyIQ sync: <strong><%= sync.updated %></strong> price(s) updated,
     <%= sync.suggested %> PIQ figure(s) noted next to a price set by hand, <%= sync.unchanged %> unchanged,
-    <%= sync.nodata %> site(s) with no gardening transactions, <%= sync.nobuilding %> without a PIQ building<%= sync.failed ? `, ${sync.failed} failed` : '' %>.
+    <%= sync.nodata %> site(s) with no gardening invoices, <%= sync.nobuilding %> without a PIQ building<%= sync.failed ? `, ${sync.failed} failed` : '' %>.
     <% if (sync.remaining) { %><br><strong><%= sync.remaining %></strong> site(s) still to do — press “Sync from PropertyIQ” again to continue.<% } %></p>
 <% } %>
 
@@ -21,11 +21,11 @@
 <div class="card">
   <h2>PropertyIQ</h2>
   <% if (!piqConfigured) { %>
-    <p class="muted">Not set up yet. Add the PropertyIQ address and API keys in <a href="/admin/settings">Settings → PropertyIQ</a> to pick up each site's gardening cost from its PIQ transaction history.</p>
+    <p class="muted">Not set up yet. Add the PropertyIQ address and API keys in <a href="/admin/settings">Settings → PropertyIQ</a> to pick up each site's gardening cost from its PIQ invoices.</p>
   <% } else { %>
-    <p class="muted">Reads each site's PIQ transactions from the last <%= cost.months %> month(s) whose supplier, account or description mentions
+    <p class="muted">Reads each site's PIQ invoices from the last <%= cost.months %> month(s) whose supplier, account or description mentions
       “<%= cost.keywords.join('”, “') %>”, and works out a price per visit
-      <%= cost.mode === 'month' ? 'from the latest month: its gardening total ÷ the jobs completed that month' : 'from the latest gardening transaction (one transaction = one visit)' %>.
+      <%= cost.mode === 'month' ? 'from the latest month: its gardening total ÷ the jobs completed that month' : 'from the latest gardening invoice (one invoice = one visit)' %>.
       A price set by hand is kept; the PIQ figure is shown next to it. <%= cost.auto ? 'Runs automatically every night.' : 'Automatic nightly sync is off.' %>
       Change these in <a href="/admin/settings#piq">Settings</a>.</p>
     <div class="btn-row">
@@ -46,7 +46,7 @@
       <p class="alert alert-error">⚠ <%= preview.message %></p>
     <% } else { %>
       <p><strong><%= preview.site.name %></strong> — PIQ building <code><%= preview.buildingId %></code>, <%= preview.from %> to <%= preview.to %>.<br>
-        Asked PIQ for <code><%= preview.path %></code>: <strong><%= preview.recordCount %></strong> transaction(s),
+        Asked PIQ for <code><%= preview.path %></code>: <strong><%= preview.recordCount %></strong> invoice(s),
         <strong><%= preview.txns.length %></strong> of them gardening.<br>
         Result: <strong><%= preview.result.price == null ? 'no price' : fmt(preview.result.price) + ' per visit' %></strong> — <%= preview.result.note %>. (Nothing was saved.)</p>
       <% if (preview.txns.length) { %>

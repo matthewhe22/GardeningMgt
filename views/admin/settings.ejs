@@ -159,7 +159,7 @@
   <h2>PropertyIQ</h2>
   <p class="muted">Used to send a completed job report straight to a building's owners (owner emails
     come from the building's lots — see "Send report to owners" on a completed job), and to pick up
-    each site's gardening price per visit from its PIQ transaction history (see <a href="/prices">Prices</a>).
+    each site's gardening price per visit from its PIQ invoices (see <a href="/prices">Prices</a>).
     A site is matched to its PIQ building by address.</p>
   <form method="post" action="/admin/settings" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
     <label>Base URL
@@ -171,10 +171,11 @@
         value="<%= settings.piq_client_secret ? '********' : '' %>"
         placeholder="<%= settings.piq_client_secret ? 'saved — leave as is to keep' : 'paste secret value' %>"></label>
     <label>Scopes <span class="muted">(optional)</span>
-      <input type="text" name="piq_scope" value="<%= settings.piq_scope || '' %>" placeholder="buildings lots"></label>
-    <p class="muted span2" style="margin:8px 0 0"><strong>Price per visit from transactions</strong> — if PIQ refuses the
-      transactions request, add the scope your PIQ API key needs for it (e.g. transactions) to Scopes above.</p>
-    <label class="span2">Transactions endpoint <span class="muted">({buildingId}, {from}, {to} are filled in)</span>
+      <input type="text" name="piq_scope" value="<%= settings.piq_scope || '' %>" placeholder="buildings lots suppliers"></label>
+    <p class="muted span2" style="margin:8px 0 0"><strong>Price per visit from PIQ invoices</strong> — read from each building's
+      invoices (PIQ's documented <code>/api/buildings/{id}/invoices</code>); supplier names come from <code>/api/suppliers</code>,
+      which needs the <code>suppliers</code> scope.</p>
+    <label class="span2">Invoices endpoint <span class="muted">(leave blank for the default; {buildingId}, and optionally {from}, {to}, are filled in)</span>
       <input type="text" name="piq_cost_path" value="<%= settings.piq_cost_path || '' %>" placeholder="<%= piqCostDefaults.piq_cost_path %>"></label>
     <label>Gardening keywords <span class="muted">(comma-separated; matched in supplier, account or description)</span>
       <input type="text" name="piq_cost_match" value="<%= settings.piq_cost_match || '' %>" placeholder="<%= piqCostDefaults.piq_cost_match %>"></label>
@@ -182,7 +183,7 @@
       <input type="number" name="piq_cost_months" min="1" max="24" value="<%= settings.piq_cost_months || '' %>" placeholder="<%= piqCostDefaults.piq_cost_months %>"></label>
     <label class="span2">The gardener bills
       <select name="piq_cost_mode">
-        <option value="transaction" <%= settings.piq_cost_mode !== 'month' ? 'selected' : '' %>>Per visit — each gardening transaction is one visit</option>
+        <option value="transaction" <%= settings.piq_cost_mode !== 'month' ? 'selected' : '' %>>Per visit — each gardening invoice is one visit</option>
         <option value="month" <%= settings.piq_cost_mode === 'month' ? 'selected' : '' %>>Monthly — divide the month's total by the jobs completed that month</option>
       </select></label>
     <input type="hidden" name="piq_cost_auto" value="0">

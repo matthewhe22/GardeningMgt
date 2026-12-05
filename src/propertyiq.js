@@ -9,7 +9,8 @@
  *   piq_base_url      Base URL of the PIQ instance, e.g. https://tocs.propertyiq.com.au
  *   piq_client_id     OAuth2 client_id
  *   piq_client_secret OAuth2 client_secret
- *   piq_scope         OAuth2 scopes (defaults to "buildings lots")
+ *   piq_scope         OAuth2 scopes (defaults to "buildings lots suppliers";
+ *                     PIQ documents: arrears buildings lots suppliers)
  *
  * Best-effort, same convention as onedrive.js/email.js: callers treat
  * failures as non-fatal and surface a message rather than throwing into a
@@ -21,7 +22,7 @@ const { getSettings } = require('./settings');
 const OUTBOUND_TIMEOUT_MS = 15000;
 
 const SETTING_KEYS = ['piq_base_url', 'piq_client_id', 'piq_client_secret', 'piq_scope'];
-const DEFAULT_SCOPE = 'buildings lots';
+const DEFAULT_SCOPE = 'buildings lots suppliers';
 
 async function getConfig() {
   const s = await getSettings(SETTING_KEYS);
@@ -42,11 +43,19 @@ async function getAccessToken(cfg) {
   if (tokenCache && tokenCache.key === key && tokenCache.expiresAt > Date.now() + 5000) {
     return tokenCache.token;
   }
-  const url = `${cfg.piq_base_url}/oauth/access_token?grant_type=client_credentials` +
-    `&client_id=${encodeURIComponent(cfg.piq_client_id)}` +
-    `&client_secret=${encodeURIComponent(cfg.piq_client_secret)}` +
-    `&scope=${encodeURIComponent(cfg.piq_scope)}`;
-  const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS) });
+  // As PIQ's API docs show: a form-encoded POST body (keeps the secret out of
+  // URLs, and so out of proxy/server logs).
+  const res = await fetch(`${cfg.piq_base_url}/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: cfg.piq_client_id,
+      client_secret: cfg.piq_client_secret,
+      scope: cfg.piq_scope,
+    }).toString(),
+    signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
     throw new Error(`PropertyIQ token request failed (${res.status}): ${data.error_description || data.error || res.statusText}`);

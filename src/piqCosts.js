@@ -1,8 +1,8 @@
 /**
- * Gardening price per visit from PropertyIQ transaction history.
+ * Gardening price per visit from PropertyIQ invoices (building supplier invoices).
  *
  * For each site with an active contract, find its PIQ building, read the
- * building's transactions for the last few months, keep the ones that are
+ * building's invoices for the last few months, keep the ones that are
  * gardening (their supplier / account / description matches the keywords set
  * in Settings, default "garden"), and turn them into a $ per visit figure:
  *
@@ -15,10 +15,14 @@
  * The figure is stored on the contract (jobs.piq_fee) and becomes the price
  * per visit unless someone has set the price by hand (see src/prices.js).
  *
- * PIQ's transactions endpoint isn't part of the API this app already used
- * (buildings, lots), so its path is a setting with {buildingId}, {from} and
- * {to} placeholders, and the record fields are read tolerantly (amount /
- * total / grossAmount …). The Prices page's "Preview" shows the raw records
+ * Source: PIQ's documented "invoices for a building" endpoint
+ * (GET /api/buildings/{id}/invoices, PropertyIQ API Summary V3). The vendor
+ * docs list endpoints but not record fields, so the path is a setting
+ * ({buildingId}; {from}/{to} if a date-filtered path is ever used) and fields
+ * are read tolerantly (amount / total / grossAmount …). Dates are filtered
+ * here. When an invoice carries only a supplier id, the supplier's name is
+ * looked up in GET /api/suppliers (scope "suppliers") so the gardening
+ * keywords can match it. The Prices page's "Preview" shows the raw records
  * PIQ returns for one site, to check the setup against real data.
  */
 const { q, q1 } = require('./db');
@@ -30,7 +34,7 @@ const { today: businessToday } = require('./time');
 
 const SETTING_KEYS = ['piq_cost_path', 'piq_cost_match', 'piq_cost_months', 'piq_cost_mode', 'piq_cost_auto'];
 const DEFAULTS = {
-  piq_cost_path: '/api/buildings/{buildingId}/transactions?from={from}&to={to}',
+  piq_cost_path: '/api/buildings/{buildingId}/invoices',
   piq_cost_match: 'garden',
   piq_cost_months: '6',
   piq_cost_mode: 'transaction',
@@ -105,19 +109,41 @@ function recordsOf(resp) {
   return [];
 }
 
+/** The supplier id on an invoice record (supplierId / supplier_id / supplier: 12 / supplier: { id }), or null. */
+function supplierIdOf(r) {
+  const v = r.supplierId ?? r.supplier_id ?? r.supplierNumber ?? r.creditorId
+    ?? (r.supplier && typeof r.supplier === 'object' ? (r.supplier.id ?? r.supplier.supplierId) : r.supplier);
+  return v == null || typeof v === 'object' || v === '' ? null : String(v);
+}
+
+/** { id → name } from PIQ supplier records. */
+function supplierNameMap(suppliers) {
+  const map = new Map();
+  for (const s of suppliers || []) {
+    const id = s.id ?? s.supplierId ?? s.supplier_id;
+    const name = [s.name, s.companyName, s.company_name, s.tradingName, s.businessName]
+      .find((x) => typeof x === 'string' && x.trim());
+    if (id != null && name) map.set(String(id), name.trim());
+  }
+  return map;
+}
+
 /**
- * The gardening transactions in `records`: matching a keyword, with an amount
- * and a date on/after `from`. Each → { date, amount, label }.
+ * The gardening transactions in `records`: matching a keyword (in the record,
+ * or in its supplier's name from `supplierNames`), with an amount and a date
+ * on/after `from`. Each → { date, amount, label }.
  */
-function gardeningTransactions(records, { keywords, from }) {
+function gardeningTransactions(records, { keywords, from, supplierNames = null }) {
   const out = [];
   for (const r of records) {
-    const text = recordText(r);
+    const sid = supplierIdOf(r);
+    const supplierName = sid && supplierNames ? supplierNames.get(sid) || '' : '';
+    const text = `${recordText(r)} ${supplierName.toLowerCase()}`;
     if (!keywords.some((k) => text.includes(k))) continue;
     const amount = pickAmount(r);
     const date = pickDate(r);
     if (amount == null || !date || (from && date < from)) continue;
-    const label = [r.supplierName, r.supplier && (r.supplier.name || r.supplier.companyName), r.payee, r.creditor && r.creditor.name,
+    const label = [r.supplierName, supplierName, r.supplier && (r.supplier.name || r.supplier.companyName), r.payee, r.creditor && r.creditor.name,
       r.description, r.memo, r.reference].find((x) => typeof x === 'string' && x.trim()) || '';
     out.push({ date, amount, label: label.trim().slice(0, 80) });
   }
@@ -132,7 +158,7 @@ const money = (n) => `$${n.toFixed(2)}`;
  * { price, note } or { price: null, note } when there's nothing to go on.
  */
 function perVisitPrice(txns, { mode = 'transaction', visitsByMonth = {} } = {}) {
-  if (!txns.length) return { price: null, note: 'no gardening transactions found in PIQ for this period' };
+  if (!txns.length) return { price: null, note: 'no gardening invoices found in PIQ for this period' };
   if (mode === 'month') {
     const byMonth = new Map();
     for (const t of txns) byMonth.set(t.date.slice(0, 7), (byMonth.get(t.date.slice(0, 7)) || 0) + t.amount);
@@ -142,14 +168,14 @@ function perVisitPrice(txns, { mode = 'transaction', visitsByMonth = {} } = {}) 
       const price = Math.round((total / visits) * 100) / 100;
       return { price, note: `${month}: ${money(total)} of gardening ÷ ${visits} visit(s)` };
     }
-    return { price: null, note: 'gardening transactions found, but no completed visits in those months to divide by' };
+    return { price: null, note: 'gardening invoices found, but no completed visits in those months to divide by' };
   }
   const latest = txns[0];
   const amounts = txns.map((t) => t.amount).sort((a, b) => a - b);
   const median = amounts[Math.floor((amounts.length - 1) / 2)];
   return {
     price: latest.amount,
-    note: `latest of ${txns.length} gardening transaction(s): ${money(latest.amount)} on ${latest.date}` +
+    note: `latest of ${txns.length} gardening invoice(s): ${money(latest.amount)} on ${latest.date}` +
       `${latest.label ? ` (${latest.label})` : ''}${txns.length > 1 ? `; median ${money(median)}` : ''}`,
   };
 }
@@ -163,19 +189,38 @@ function monthsAgo(dateStr, months) {
 
 /** All transaction records for a building in [from, to] (paged like PIQ's other list endpoints). */
 async function fetchTransactions(cfg, cost, buildingId, from, to) {
-  const token = await propertyiq.getAccessToken(cfg);
   let path = cost.path.replace(/\{buildingId\}/g, encodeURIComponent(buildingId))
     .replace(/\{from\}/g, from).replace(/\{to\}/g, to);
   if (!path.startsWith('/')) path = `/${path}`;
+  return { records: await fetchAll(cfg, path, 20), path };
+}
+
+/** Every record of a paged PIQ list endpoint (up to `maxPages` × 200). */
+async function fetchAll(cfg, path, maxPages) {
+  const token = await propertyiq.getAccessToken(cfg);
   const records = [];
-  for (let page = 1; page <= 20; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     const sep = path.includes('?') ? '&' : '?';
     const resp = await propertyiq.apiGet(cfg, `${path}${sep}number=200&page=${page}`, token);
     const batch = recordsOf(resp);
     records.push(...batch);
     if (!batch.length || !resp || !resp.links || !resp.links.next) break;
   }
-  return { records, path };
+  return records;
+}
+
+/**
+ * Supplier id → name, from GET /api/suppliers. Best effort: without the
+ * "suppliers" scope it returns an empty map (and keyword matching then relies
+ * on the text in the invoice records themselves).
+ */
+async function loadSupplierNames(cfg) {
+  try {
+    return supplierNameMap(await fetchAll(cfg, '/api/suppliers', 50));
+  } catch (e) {
+    console.warn(`[piqCosts] supplier list unavailable: ${e.message}`);
+    return new Map();
+  }
 }
 
 /** Completed/approved visits per month at a site since `from`. */
@@ -227,7 +272,7 @@ const SITE_SQL = `
  * Work out one site's PIQ price and store it. Returns
  * { status: 'updated' | 'suggested' | 'unchanged' | 'nodata' | 'nobuilding', price, note }.
  */
-async function syncSite(site, { cfg, cost, buildings, userId = null }) {
+async function syncSite(site, { cfg, cost, buildings, supplierNames = null, userId = null }) {
   const building = await buildingFor(site, buildings);
   if (!building) {
     await q(`UPDATE jobs SET piq_fee_synced_at = now(), piq_fee_note = $1 WHERE id = $2`,
@@ -237,7 +282,7 @@ async function syncSite(site, { cfg, cost, buildings, userId = null }) {
   const to = businessToday();
   const from = monthsAgo(to, cost.months);
   const { records } = await fetchTransactions(cfg, cost, building.id, from, to);
-  const txns = gardeningTransactions(records, { keywords: cost.keywords, from });
+  const txns = gardeningTransactions(records, { keywords: cost.keywords, from, supplierNames });
   const { price, note } = perVisitPrice(txns, {
     mode: cost.mode, visitsByMonth: cost.mode === 'month' ? await visitsByMonth(site.property_id, from) : {},
   });
@@ -266,10 +311,11 @@ async function syncAll({ maxMs = 40000, userId = null, onlyJobIds = null } = {})
   const counts = { configured: true, updated: 0, suggested: 0, unchanged: 0, nodata: 0, nobuilding: 0, failed: 0, remaining: 0 };
   const needsList = sites.some((s) => !s.piq_building_id);
   const buildings = needsList ? await allBuildings(cfg) : [];
+  const supplierNames = sites.length ? await loadSupplierNames(cfg) : new Map();
   for (let i = 0; i < sites.length; i++) {
     if (Date.now() - started > maxMs) { counts.remaining = sites.length - i; break; }
     try {
-      const r = await syncSite(sites[i], { cfg, cost, buildings, userId });
+      const r = await syncSite(sites[i], { cfg, cost, buildings, supplierNames, userId });
       counts[r.status]++;
     } catch (e) {
       counts.failed++;
@@ -309,7 +355,8 @@ async function preview(propertyId) {
     const to = businessToday();
     const from = monthsAgo(to, cost.months);
     const { records, path } = await fetchTransactions(cfg, cost, building.id, from, to);
-    const txns = gardeningTransactions(records, { keywords: cost.keywords, from });
+    const supplierNames = await loadSupplierNames(cfg);
+    const txns = gardeningTransactions(records, { keywords: cost.keywords, from, supplierNames });
     const result = perVisitPrice(txns, {
       mode: cost.mode, visitsByMonth: cost.mode === 'month' ? await visitsByMonth(site.property_id, from) : {},
     });
@@ -327,4 +374,5 @@ module.exports = {
   SETTING_KEYS, DEFAULTS, getCostConfig, syncAll, syncSite, cronSync, preview,
   // pure helpers, unit-tested
   toAmount, pickAmount, pickDate, recordText, recordsOf, gardeningTransactions, perVisitPrice, monthsAgo,
+  supplierIdOf, supplierNameMap,
 };
