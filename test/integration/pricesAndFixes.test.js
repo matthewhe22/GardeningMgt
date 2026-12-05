@@ -574,4 +574,37 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
       geo.close();
     }
   });
+
+  await t.test('a visit moved to another gardener or day is reminded again', async () => {
+    const { today } = require('../../src/time');
+    const ga = await ensureUser(`pr-rem-a-${run}@pr-test.dev`, 'Pr Rem A', 'gardener');
+    const gb = await ensureUser(`pr-rem-b-${run}@pr-test.dev`, 'Pr Rem B', 'gardener');
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id', [`Rem ${run}`, '3 Rem St']);
+    const v = await q1(`INSERT INTO visits (property_id, gardener_id, scheduled_date, reminder_sent_at) VALUES ($1, $2, $3, now()) RETURNING id`, [p.id, ga, today()]);
+    const sent = async () => (await q1('SELECT reminder_sent_at FROM visits WHERE id = $1', [v.id])).reminder_sent_at;
+    await admin.agent.post(`/visits/${v.id}/update`).type('form').send({ gardener_id: ga, scheduled_date: today(), status: 'scheduled', status_was: 'scheduled', notes: 'x', _csrf: admin.csrf });
+    assert.ok(await sent(), 'nothing moved: still counts as reminded');
+    await admin.agent.post('/visits/bulk').type('form').send({ visit_ids: [v.id], bulk_action: 'reassign', gardener_id: gb, _csrf: admin.csrf });
+    assert.strictEqual(await sent(), null);
+    await q('UPDATE visits SET reminder_sent_at = now() WHERE id = $1', [v.id]);
+    await admin.agent.post(`/visits/${v.id}/reschedule`).type('form').send({ scheduled_date: '2030-01-02', _csrf: admin.csrf });
+    assert.strictEqual(await sent(), null);
+  });
+
+  await t.test('a gardener finishes the running job before starting another (an old forgotten one does not block)', async () => {
+    const { today } = require('../../src/time');
+    const gId = await ensureUser(`pr-one-${run}@pr-test.dev`, 'Pr One At A Time', 'gardener');
+    const g = await login(`pr-one-${run}@pr-test.dev`);
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id', [`One ${run}`, '4 One St']);
+    const mk = () => q1(`INSERT INTO visits (property_id, gardener_id, scheduled_date) VALUES ($1, $2, $3) RETURNING id`, [p.id, gId, today()]);
+    const a = await mk(); const b = await mk();
+    let r = await g.agent.post(`/visits/${a.id}/timer/start`).type('form').send({ _csrf: g.csrf });
+    assert.match(r.headers.location, new RegExp(`^/visits/${a.id}`));
+    r = await g.agent.post(`/visits/${b.id}/timer/start`).type('form').send({ _csrf: g.csrf });
+    assert.strictEqual(r.headers.location, `/visits/${b.id}?error=otherrunning&running=${a.id}`);
+    assert.match((await g.agent.get(r.headers.location)).text, new RegExp(`another job running. <a href="/visits/${a.id}">`));
+    await q("UPDATE visits SET started_at = now() - interval '2 days' WHERE id = $1", [a.id]);
+    r = await g.agent.post(`/visits/${b.id}/timer/start`).type('form').send({ _csrf: g.csrf });
+    assert.doesNotMatch(r.headers.location, /otherrunning/);
+  });
 });

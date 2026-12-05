@@ -251,7 +251,8 @@ router.post('/bulk', requireRole('supervisor'), asyncHandler(async (req, res) =>
     // Only visits not yet worked: completed/approved work keeps who did it.
     // A stop number belongs to a gardener's day: it doesn't carry over to someone else's.
     const updated = await q(`UPDATE visits SET gardener_id = $1,
-        route_order = CASE WHEN gardener_id IS DISTINCT FROM $1 THEN NULL ELSE route_order END
+        route_order = CASE WHEN gardener_id IS DISTINCT FROM $1 THEN NULL ELSE route_order END,
+        reminder_sent_at = CASE WHEN gardener_id IS DISTINCT FROM $1 THEN NULL ELSE reminder_sent_at END
       WHERE id = ANY($2::int[]) AND status = 'scheduled' RETURNING id`,
       [gardener ? gardener.id : null, ids]);
     await logActivity(req.user.id, 'visit.bulk_reassign', 'visit', null,
@@ -262,7 +263,7 @@ router.post('/bulk', requireRole('supervisor'), asyncHandler(async (req, res) =>
     if (!isValidDate(date)) return res.redirect('/visits?error=invalid');
     let updated;
     try {
-      updated = await withTransaction((tx) => tx.q(`UPDATE visits SET scheduled_date = $1, route_order = NULL
+      updated = await withTransaction((tx) => tx.q(`UPDATE visits SET scheduled_date = $1, route_order = NULL, reminder_sent_at = NULL
         WHERE id = ANY($2::int[]) AND status = 'scheduled' RETURNING id`, [date, ids]));
     } catch (e) {
       // Two visits of one contract can't be booked on the same day.
@@ -472,6 +473,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     canApprove: canApproveSite(req.user, visit.manager_ids),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
+    runningId: /^\d{1,9}$/.test(req.query.running || '') ? Number(req.query.running) : null,
     withdrawn: req.query.withdrawn === '1', invoicedNow: ['1', 'unsent'].includes(req.query.invoiced) ? req.query.invoiced : null,
     longRunning, photoMaxAgeHours: MAX_AGE_HOURS, photosByTask, tasksNoPhoto,
     photoDirect: storage.directUploads(),
@@ -535,6 +537,8 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     updated = await q1(`
       UPDATE visits SET gardener_id = $1, scheduled_date = $2, time_window = $3, status = $4, notes = $5,
         route_order = CASE WHEN gardener_id IS DISTINCT FROM $1 OR scheduled_date IS DISTINCT FROM $2::date THEN NULL ELSE route_order END,
+        -- the reminder went to the old gardener / for the old day: send a new one
+        reminder_sent_at = CASE WHEN gardener_id IS DISTINCT FROM $1 OR scheduled_date IS DISTINCT FROM $2::date THEN NULL ELSE reminder_sent_at END,
         duration_minutes = CASE WHEN $6::int IS NOT NULL THEN $6::int
           WHEN $8 AND started_at IS NOT NULL THEN ${WORKED_MINUTES_SQL}
           ELSE duration_minutes END,
@@ -607,7 +611,7 @@ router.post('/:id/reschedule', asyncHandler(async (req, res) => {
   let busy = 0;
   if (isValidDate(date)) {
     try {
-      await q(`UPDATE visits SET scheduled_date = $1, route_order = NULL WHERE id = $2 AND status NOT IN ('completed','approved')`, [date, visit.id]);
+      await q(`UPDATE visits SET scheduled_date = $1, route_order = NULL, reminder_sent_at = NULL WHERE id = $2 AND status NOT IN ('completed','approved')`, [date, visit.id]);
     } catch (e) {
       if (e.code === '23505') return res.redirect(`/visits/${visit.id}?error=dateclash`);
       throw e;
@@ -682,6 +686,16 @@ router.post('/:id/timer/start', asyncHandler(async (req, res) => {
   // back (completing it would invoice the client for work that was called off).
   if (!isStaff(req.user) && !['scheduled', 'in_progress'].includes(visit.status)) {
     return res.redirect(`/visits/${visit.id}?error=notactive`);
+  }
+  // One job at a time: a second one started while another is still running
+  // would count the same hours twice (and the first is easy to forget).
+  if (!isStaff(req.user) && visit.status !== 'in_progress') {
+    // (Only one started in the last 12 hours: a job left running days ago is
+    // for the office to clean up, and must not stop today's work.)
+    const other = await q1(`SELECT id FROM visits WHERE gardener_id = $1 AND status = 'in_progress' AND id <> $2
+        AND started_at > now() - interval '12 hours'
+      ORDER BY started_at DESC LIMIT 1`, [req.user.id, visit.id]);
+    if (other) return res.redirect(`/visits/${visit.id}?error=otherrunning&running=${other.id}`);
   }
   const reopening = visit.status === 'completed';
   // Same rule inside the UPDATE, so a status change racing this request can't slip through.

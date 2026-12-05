@@ -164,7 +164,7 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
       // individually reassigned (a "replacement" differs from the old default).
       if (gardener !== job.gardener_id) {
         await tx.q(`
-          UPDATE visits SET gardener_id = $1, route_order = NULL
+          UPDATE visits SET gardener_id = $1, route_order = NULL, reminder_sent_at = NULL
           WHERE job_id = $2 AND status = 'scheduled' AND scheduled_date >= $4
             AND (gardener_id IS NOT DISTINCT FROM $3)`,
           [gardener, job.id, job.gardener_id, businessToday()]);

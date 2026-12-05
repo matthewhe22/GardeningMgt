@@ -340,7 +340,7 @@ router.post('/users', requireRole(), asyncHandler(async (req, res) => {
  */
 async function releaseGardenerWork(userId, actorId, name, why) {
   const { today: businessToday } = require('../time');
-  const visits = await q(`UPDATE visits SET gardener_id = NULL, route_order = NULL WHERE gardener_id = $1 AND status = 'scheduled'
+  const visits = await q(`UPDATE visits SET gardener_id = NULL, route_order = NULL, reminder_sent_at = NULL WHERE gardener_id = $1 AND status = 'scheduled'
     AND scheduled_date >= $2 RETURNING id`, [userId, businessToday()]);
   const jobs = await q('UPDATE jobs SET gardener_id = NULL WHERE gardener_id = $1 AND active RETURNING id', [userId]);
   if (visits.length || jobs.length) {

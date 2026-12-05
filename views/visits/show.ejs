@@ -57,6 +57,8 @@
     <p class="alert alert-error">⚠ This job changed since you opened the page (e.g. the gardener completed it), so nothing was saved. Check the job below and try again.</p>
   <% } else if (locals.flash === 'invoiced') { %>
     <p class="alert alert-error">⚠ This job's invoice has already been sent or paid, so the job can't be cancelled or skipped. Void the invoice first.</p>
+  <% } else if (locals.flash === 'otherrunning') { %>
+    <p class="alert alert-error">⚠ You still have another job running. <a href="/visits/<%= locals.runningId %>">Open it and tap Complete job</a>, then start this one.</p>
   <% } else if (locals.flash === 'notactive') { %>
     <p class="alert alert-error">⚠ This visit was <%= visit.status === 'cancelled' ? 'cancelled' : visit.status === 'skipped' ? 'skipped' : 'closed' %> by the office, so it can't be started. Ask a supervisor if it should go ahead.</p>
   <% } else if (locals.flash === 'notstarted') { %>

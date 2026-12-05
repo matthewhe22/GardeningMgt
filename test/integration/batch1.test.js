@@ -116,7 +116,9 @@ test('review batch 1', { skip: !TEST_DB && reason }, async (t) => {
       assert.strictEqual(staffRes.headers.location, `/visits/${v.id}`);
       assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [v.id])).status, 'in_progress', 'staff may restart it');
     }
-    // A normal scheduled visit still starts for the gardener.
+    // A normal scheduled visit still starts for the gardener (once the jobs
+    // staff restarted above aren't running: one job at a time).
+    await q("UPDATE visits SET status = 'cancelled' WHERE gardener_id = $1 AND status = 'in_progress'", [g.id]);
     const ok = await q1("INSERT INTO visits (property_id, gardener_id, scheduled_date, status) VALUES ($1, $2, $3, 'scheduled') RETURNING id", [prop.id, g.id, today()]);
     await g.agent.post(`/visits/${ok.id}/timer/start`).type('form').send({ _csrf: g.csrf });
     assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [ok.id])).status, 'in_progress');
