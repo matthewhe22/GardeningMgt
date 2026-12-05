@@ -73,7 +73,7 @@
 
 <% if (staff) { %>
 <details class="card">
-  <summary><strong>＋ Schedule a one-off visit</strong> <span class="muted">(recurring jobs are created on the Sites page)</span></summary>
+  <summary><strong>＋ Schedule a one-off visit</strong> <span class="muted">(recurring visits come from <a href="/jobs">Site contracts</a>)</span></summary>
   <form method="post" action="/visits" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
     <label>Property
       <select name="property_id" required>

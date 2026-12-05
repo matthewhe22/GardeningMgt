@@ -74,7 +74,7 @@
   </form>
 
   <% if (!sites.length) { %>
-    <p class="muted"><%= search || missing ? 'No sites match.' : (admin ? 'No sites have an active contract.' : 'No sites are assigned to you yet.') %></p>
+    <p class="muted"><%= search || missing ? 'No sites match.' : (admin ? 'No sites have an active contract.' : 'None of your sites has an active contract yet — prices are set per contract. Ask the office if a site is missing.') %></p>
   <% } else { %>
   <form method="post" action="/prices"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
   <table class="table table--stack prices-table">

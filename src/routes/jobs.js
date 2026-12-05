@@ -62,7 +62,7 @@ router.get('/', asyncHandler(async (req, res) => {
   ]);
   const { rows: jobs, total, totalPages } = jobsPage;
   res.render('jobs/index', {
-    title: 'Sites', jobs, properties, gardeners, staff, search, frequencies: FREQUENCIES,
+    title: staff ? 'Site contracts' : 'My sites', jobs, properties, gardeners, staff, search, frequencies: FREQUENCIES,
     flash: req.query.error || null, page, total, totalPages,
   });
 }));
