@@ -137,6 +137,19 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     assert.strictEqual(inv.total, 120);
   });
 
+  await t.test('when the invoice email fails, the page says it was not sent', async () => {
+    const v = await visitAt(priced);
+    await q("UPDATE visits SET status = 'approved', approved_at = now() WHERE id = $1", [v.id]);
+    const real = email.sendMail;
+    email.sendMail = async () => ({ ok: false, reason: 'email not set up' });
+    try {
+      const r = await m1.agent.post(`/visits/${v.id}/invoice`).type('form').send({ _csrf: m1.csrf });
+      assert.match(r.headers.location, /invoiced=unsent/);
+      assert.match((await m1.agent.get(r.headers.location)).text, /couldn’t be emailed/);
+      assert.strictEqual((await liveInvoice(v.id)).status, 'draft', 'invoice kept as a draft to resend');
+    } finally { email.sendMail = real; }
+  });
+
   await t.test('withdrawing an approval voids its unsent draft; voiding a sent invoice emails a VOID notice', async () => {
     const v = await visitAt(priced);
     await m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf });
@@ -211,6 +224,42 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     await q("DELETE FROM settings WHERE key IN ('piq_base_url', 'piq_client_id', 'piq_client_secret')");
     const r = await admin.agent.post('/prices/sync').type('form').send({ _csrf: admin.csrf });
     assert.match(r.headers.location, /error=piqoff/);
+  });
+
+  await t.test('PIQ sync when PropertyIQ cannot be reached says so instead of crashing', async () => {
+    const http = require('http');
+    const { setSetting } = require('../../src/settings');
+    const closed = http.createServer();
+    await new Promise((r) => closed.listen(0, '127.0.0.1', r));
+    const port = closed.address().port;
+    await new Promise((r) => closed.close(r));
+    await site('PiqUnlinked', null); // no PIQ building yet, so the building list is needed
+    await setSetting('piq_base_url', `http://127.0.0.1:${port}`);
+    await setSetting('piq_client_id', 'cid');
+    await setSetting('piq_client_secret', 'secret');
+    const r = await admin.agent.post('/prices/sync').type('form').send({ _csrf: admin.csrf });
+    assert.strictEqual(r.status, 302);
+    assert.match(r.headers.location, /error=piqfail/);
+    const page = await admin.agent.get(r.headers.location);
+    assert.match(page.text, /Couldn.t reach PropertyIQ/);
+    await q("DELETE FROM settings WHERE key IN ('piq_base_url', 'piq_client_id', 'piq_client_secret')");
+  });
+
+  await t.test('the contract form refuses a price that is not money instead of clearing it', async () => {
+    const s = await site('ContractFee', 95);
+    let r = await admin.agent.post(`/jobs/${s.jobId}/update`).type('form')
+      .send({ frequency: 'weekly', active: 'on', gardening_fee: 'abc', _csrf: admin.csrf });
+    assert.match(r.headers.location, /error=invalid/);
+    r = await admin.agent.post(`/jobs/${s.jobId}/update`).type('form')
+      .send({ frequency: 'weekly', active: 'on', gardening_fee: '99999999', _csrf: admin.csrf });
+    assert.match(r.headers.location, /error=invalid/);
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [s.jobId])).gardening_fee), 95);
+    r = await admin.agent.post(`/jobs/${s.jobId}/update`).type('form')
+      .send({ frequency: 'weekly', active: 'on', gardening_fee: '110.50', _csrf: admin.csrf });
+    assert.strictEqual(r.headers.location, '/jobs');
+    const j = await q1('SELECT gardening_fee, fee_source FROM jobs WHERE id = $1', [s.jobId]);
+    assert.deepStrictEqual([Number(j.gardening_fee), j.fee_source], [110.5, 'manual']);
+    await q('UPDATE jobs SET active = false WHERE id = $1', [s.jobId]);
   });
 
   await t.test('PIQ sync: price per visit from building invoices; a hand-set price is kept', async () => {

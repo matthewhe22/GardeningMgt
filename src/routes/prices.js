@@ -134,6 +134,7 @@ router.post('/:jobId/use-piq', asyncHandler(async (req, res) => {
 router.post('/sync', requireRole(), asyncHandler(async (req, res) => {
   const counts = await piqCosts.syncAll({ maxMs: 40000, userId: req.user.id });
   if (!counts.configured) return res.redirect('/prices?error=piqoff');
+  if (counts.unreachable) return res.redirect('/prices?error=piqfail');
   res.redirect(`/prices?sync=${Buffer.from(JSON.stringify(counts)).toString('base64url')}`);
 }));
 

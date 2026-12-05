@@ -312,7 +312,15 @@ async function syncAll({ maxMs = 40000, userId = null, onlyJobIds = null } = {})
   const sites = await q(`${SITE_SQL}${where} ORDER BY j.piq_fee_synced_at NULLS FIRST, j.id`, args);
   const counts = { configured: true, updated: 0, suggested: 0, unchanged: 0, nodata: 0, nobuilding: 0, failed: 0, remaining: 0 };
   const needsList = sites.some((s) => !s.piq_building_id);
-  const buildings = needsList ? await allBuildings(cfg) : [];
+  let buildings = [];
+  try {
+    if (needsList) buildings = await allBuildings(cfg);
+  } catch (e) {
+    // PIQ down or the login refused: nothing can be synced this time.
+    console.error(`[piqCosts] building list unavailable: ${e.message}`);
+    await logActivity(userId, 'job.price_sync', 'job', null, `PropertyIQ price sync failed: ${String(e.message).slice(0, 200)}`);
+    return { ...counts, unreachable: true };
+  }
   const supplierNames = sites.length ? await loadSupplierNames(cfg) : new Map();
   for (let i = 0; i < sites.length; i++) {
     if (Date.now() - started > maxMs) { counts.remaining = sites.length - i; break; }

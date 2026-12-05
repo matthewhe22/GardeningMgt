@@ -9,6 +9,7 @@
 <% if (saved) { %><p class="alert alert-ok"><%= saved %> change(s) saved.</p><% } %>
 <% if (errorRows.length) { %><p class="alert alert-error">⚠ Not saved — not a valid amount: <%= errorRows.join(', ') %>. Use a number like 85 or 85.50.</p><% } %>
 <% if (flash === 'nopiq') { %><p class="alert alert-error">⚠ There's no PropertyIQ figure for that site yet — run the sync first.</p><% } %>
+<% if (flash === 'piqfail') { %><p class="alert alert-error">⚠ Couldn't reach PropertyIQ (or it refused the login) — no prices were changed. Check the details in Settings → PropertyIQ and try again.</p><% } %>
 <% if (flash === 'piqoff') { %><p class="alert alert-error">⚠ PropertyIQ isn't set up yet — add its details in Settings → PropertyIQ.</p><% } %>
 <% if (sync) { %>
   <p class="alert alert-ok">PropertyIQ sync: <strong><%= sync.updated %></strong> price(s) updated,

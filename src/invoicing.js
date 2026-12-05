@@ -264,8 +264,8 @@ async function autoInvoiceAndEmail(visitId) {
     // leave it alone.
     const current = await q1('SELECT status FROM invoices WHERE id = $1', [result.invoiceId]);
     if (!current || current.status !== 'draft') return result;
-    await emailInvoice(result.invoiceId, { userId: null });
-    return result;
+    const sent = await emailInvoice(result.invoiceId, { userId: null });
+    return { ...result, emailed: !!(sent && sent.ok) };
   } catch (e) {
     // Detail goes to server logs only, matching archiveToOneDrive's own
     // convention — SMTP error bodies can echo credentials/recipient details.

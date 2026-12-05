@@ -17,7 +17,7 @@ const { applyTemplate } = require('../scopeTemplates');
 const markCustomized = (jobId) => q('UPDATE jobs SET scope_customized = true WHERE id = $1', [jobId]);
 const { pageParam, paginate } = require('../pagination');
 
-const { setPrice } = require('../prices');
+const { setPrice, parsePrice } = require('../prices');
 const router = express.Router();
 
 // How many future occurrences to materialize up front (the rest are created
@@ -27,11 +27,6 @@ const PREGENERATE = 12;
 
 // The gardening fee is an admin-only figure — parse to a clean non-negative
 // amount (or null to clear it), and only ever call this for an admin caller.
-function parseFee(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
-}
 
 // Recurring site jobs: one contract per site. Gardeners see their own;
 // staff see and manage all.
@@ -81,7 +76,9 @@ router.post('/', requireRole('supervisor'), asyncHandler(async (req, res) => {
   }
   // Only an admin can set the fee — a supervisor posting this field (or
   // tampering with the request) is silently ignored, not an error.
-  const fee = req.user.role === 'admin' ? parseFee(gardening_fee) : null;
+  const fee = req.user.role === 'admin' ? parsePrice(gardening_fee) : null;
+  // A price that isn't money (or is absurd) is an error, not "no price".
+  if (fee === undefined) return res.redirect('/jobs?error=invalid');
   // The default gardener must actually be a gardener (or unassigned).
   let gardener = null;
   if (gardener_id) {
@@ -148,7 +145,8 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
   // (the field isn't even rendered for them) leaves it untouched.
   // The price per visit is saved through setPrice (below) so the change is
   // recorded with who made it.
-  const fee = req.user.role === 'admin' ? parseFee(gardening_fee) : job.gardening_fee;
+  const fee = req.user.role === 'admin' ? parsePrice(gardening_fee) : job.gardening_fee;
+  if (fee === undefined) return res.redirect('/jobs?error=invalid');
   const newFreq = FREQUENCIES.includes(frequency) ? frequency : job.frequency;
   const nowActive = active === 'on';
   const rebuild = newFreq !== job.frequency || nowActive !== job.active;

@@ -12,6 +12,8 @@
   <p class="alert alert-ok">Approved.<%= priced ? ' The invoice is being generated and sent.' : ' No invoice was created: this site has no price per visit.' %></p>
 <% } else if (withdrawn) { %>
   <p class="alert alert-ok">Approval withdrawn. The job is back in “Awaiting review”.</p>
+<% } else if (invoicedNow === 'unsent') { %>
+  <p class="alert alert-error">⚠ Invoice created, but it couldn’t be emailed — check the email setup in Settings. The office can resend it from the invoice page.</p>
 <% } else if (invoicedNow) { %>
   <p class="alert alert-ok">Invoice created and sent.</p>
 <% } else if (flash === 'noprice') { %>

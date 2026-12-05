@@ -469,7 +469,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     canApprove: canApproveSite(req.user, visit.manager_ids),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
-    withdrawn: req.query.withdrawn === '1', invoicedNow: req.query.invoiced === '1',
+    withdrawn: req.query.withdrawn === '1', invoicedNow: ['1', 'unsent'].includes(req.query.invoiced) ? req.query.invoiced : null,
     longRunning, photoMaxAgeHours: MAX_AGE_HOURS, photosByTask, tasksNoPhoto,
     photoDirect: storage.directUploads(),
   });
@@ -951,7 +951,9 @@ router.post('/:id/invoice', requireRole('manager'), asyncHandler(async (req, res
   const result = await autoInvoiceAndEmail(visit.id);
   const status = result && result.status;
   if (status === 'no_price') return res.redirect(reviewBack(req, visit, '?error=noprice'));
-  res.redirect(reviewBack(req, visit, status === 'created' || status === 'exists' ? '?invoiced=1' : '?error=invoicefailed'));
+  if (status !== 'created' && status !== 'exists') return res.redirect(reviewBack(req, visit, '?error=invoicefailed'));
+  // emailed === false: the invoice exists but the email didn't go (email not set up, or the send failed).
+  res.redirect(reviewBack(req, visit, result.emailed === false ? '?invoiced=unsent' : '?invoiced=1'));
 }));
 
 // Staff re-send the job report email to all admins (e.g. after fixing email setup).

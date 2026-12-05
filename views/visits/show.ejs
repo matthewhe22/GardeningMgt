@@ -15,7 +15,7 @@
     <p class="alert alert-error"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> Heads up: this gardener already has other visits scheduled that day — check for a clash.</p>
   <% } %>
   <% if (locals.withdrawn) { %><p class="alert alert-ok">Approval withdrawn. The job is back in “Awaiting review” and can be edited again.</p><% } %>
-  <% if (locals.invoicedNow) { %><p class="alert alert-ok">Invoice created and sent.</p><% } %>
+  <% if (locals.invoicedNow === 'unsent') { %><p class="alert alert-error">⚠ Invoice created, but it couldn’t be emailed — check the email setup in Settings. The office can resend it from the invoice page.</p><% } else if (locals.invoicedNow) { %><p class="alert alert-ok">Invoice created and sent.</p><% } %>
   <% if (locals.flash === 'noprice') { %><p class="alert alert-error">⚠ This site has no price per visit yet. Set one on <a href="/prices">Prices</a>, then create the invoice.</p><% } %>
   <% if (locals.flash === 'invoicefailed') { %><p class="alert alert-error">⚠ The invoice couldn't be created — see the activity log.</p><% } %>
   <% if (locals.flash === 'photos') { %>

@@ -95,7 +95,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     job, checks, unresolved, photos, comments,
     ready: unresolved === 0 && job.photo_count > 0,
     flash: req.query.error || null, approvedNow: req.query.approved === '1',
-    withdrawn: req.query.withdrawn === '1', invoicedNow: req.query.invoiced === '1',
+    withdrawn: req.query.withdrawn === '1', invoicedNow: ['1', 'unsent'].includes(req.query.invoiced) ? req.query.invoiced : null,
   });
 }));
 
