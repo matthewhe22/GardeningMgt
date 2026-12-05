@@ -105,3 +105,11 @@ test('supplier ids on invoices are matched to supplier names', () => {
   ], { keywords: ['garden'], from: '2026-06-01', supplierNames: names });
   assert.deepStrictEqual(t, [{ date: '2026-11-01', amount: 88, label: 'Leafy Gardening' }]);
 });
+
+test('the gardening account on an invoice line item is matched', () => {
+  const inv = { transactionDate: '2026-08-03', amount: 932.8, supplier: { id: 1, name: 'Clean Green Maintenance' },
+    items: [{ item: 'Garden Maintenance', account: { name: 'Garden Maintenance (A)' }, amount: 932.8 }] };
+  const noGardenWord = { ...inv, supplier: { id: 1, name: 'Clean Green' }, items: [{ account: { name: 'Garden Maintenance (A)' } }] };
+  assert.strictEqual(gardeningTransactions([noGardenWord], { keywords: ['garden'], from: '2026-06-01' }).length, 1);
+  assert.strictEqual(gardeningTransactions([inv], { keywords: ['garden'], from: '2026-06-01' })[0].amount, 932.8);
+});

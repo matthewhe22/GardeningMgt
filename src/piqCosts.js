@@ -93,8 +93,10 @@ function pickDate(rec) {
 }
 
 /** All the text in a record (and its nested supplier/account objects), lower-cased, for keyword matching. */
+// Deep enough for invoice → lineItems → [i] → account → name, where PIQ puts the
+// account (e.g. "Garden Maintenance") of each invoice line.
 function recordText(rec, depth = 0) {
-  if (rec == null || depth > 3) return '';
+  if (rec == null || depth > 6) return '';
   if (typeof rec === 'string') return rec.toLowerCase();
   if (typeof rec !== 'object') return '';
   return Object.values(rec).map((v) => recordText(v, depth + 1)).filter(Boolean).join(' ');
