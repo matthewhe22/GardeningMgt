@@ -1880,6 +1880,7 @@ details.fold[open] > summary { margin-bottom: 10px; }
    14px to 26px), and the whole label is the tap target. */
 @media (pointer: coarse) {
   input[type="checkbox"], input[type="radio"] { width: 22px !important; height: 22px !important; }
+  .scope-done input[type="checkbox"] { width: 28px !important; height: 28px !important; } /* the checklist's big Done box */
   label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-height: 40px; display: inline-flex; align-items: center; gap: 8px; }
   label:has(> input[type="checkbox"]) > input, label:has(> input[type="radio"]) > input { margin: 0; }
 }

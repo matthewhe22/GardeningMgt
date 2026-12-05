@@ -26,7 +26,7 @@ normal Node.js server.
 | Global scope library (≤20 items + standard photos) → templates (Standard 1, 2…) → apply to all / selected sites | **Scope standards** |
 | Per-site scope adjustment (optional; marks the site “adjusted”) | **Sites** → 📋 scope chip |
 | Gardener checklist: tick / photo / comment per scope item, “View scope standards” | Job page |
-| Live job photos: camera only, only while the job runs, rejected if older than `PHOTO_MAX_AGE_HOURS` (EXIF capture time); every scope item needs a photo before the job can be completed; compressed in the browser to 2560px and uploaded one photo per request (straight to the bucket when object storage is set up); every ad-hoc job task needs a photo too | Job page |
+| Live job photos: camera only, only while the job runs, rejected if older than `PHOTO_MAX_AGE_HOURS` (EXIF capture time); every scope item needs a photo before the job can be completed; compressed in the browser to 1920px and uploaded one photo per request (straight to the bucket when object storage is set up); every ad-hoc job task needs a photo too | Job page |
 | Job report emailed on completion (photos attached) to every active admin and to each of the site's OC managers, if they have job report emails on | Email |
 | OC manager/admin review → **Approve & invoice** (status `approved`, generates and sends the invoice) | **Job reports** (managers), Job page / **Jobs** → Awaiting review (admins) |
 | Password change (Profile), “Forgot password?” email link, and admin “Email a set-password link” / invite (create a user without choosing their password) | **Profile**, sign-in page, **Users** |

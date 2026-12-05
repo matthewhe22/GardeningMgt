@@ -692,7 +692,10 @@ router.post('/:id/timer/start', asyncHandler(async (req, res) => {
   const gps = await recordGps(visit.id, req.user.id, req.body, 'start');
   await logActivity(req.user.id, 'visit.timer.start', 'visit', visit.id,
     `Started job timer on visit #${visit.id}${gps ? ' (GPS recorded)' : ''}`);
-  res.redirect(`/visits/${visit.id}`);
+  // Open the first checklist item straight away, so the gardener can start
+  // taking photos without hunting for it.
+  const first = (await loadChecks(visit.id)).find((c) => !isResolved(c) || needsPhoto(c));
+  res.redirect(`/visits/${visit.id}${first ? `?item=${first.id}` : ''}`);
 }));
 
 // GPS ping while working (called periodically by the mobile UI)

@@ -171,9 +171,22 @@
       <% } %>
       <p class="cta-note"><% if (checks.length) { %>Checklist <strong><%= resolvedCount %>/<%= checks.length %></strong> · <% if (missingPhotos) { %><strong><%= missingPhotos %></strong> item(s) need a photo · <% } %><% } %><% if (tasksNoPhoto.length) { %><a href="#tasks"><strong><%= tasksNoPhoto.length %></strong> task(s) need a photo</a> · <% } %><strong><%= totalPhotos %></strong> photo(s) uploaded so far.
         <% if (!totalPhotos && !checks.length) { %><br><span class="muted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> <a href="#photos">Upload your photos</a> before completing.</span><% } %></p>
+      <% const nextCheck = checks.find((c) => !isResolved(c) || needsPhoto(c));
+         const readyToComplete = !nextCheck && !tasksNoPhoto.length && (checks.length || totalPhotos); %>
+      <% if (!readyToComplete && !staff) { %>
+        <%# Until everything is in, the bar guides to what's left rather than offering Complete. %>
+        <% if (nextCheck) { %>
+        <a class="btn btn-primary btn-block" href="?item=<%= nextCheck.id %>" data-open-item="<%= nextCheck.id %>">Next: <%= nextCheck.title %> →</a>
+        <% } else if (tasksNoPhoto.length) { %>
+        <a class="btn btn-primary btn-block" href="#tasks">Next: photo for “<%= tasksNoPhoto[0].title %>” →</a>
+        <% } else { %>
+        <a class="btn btn-primary btn-block" href="#photos">Next: upload your photos →</a>
+        <% } %>
+      <% } else { %>
       <label class="confirm-line"><input type="checkbox" name="confirm_photos" required>
         All work and photos are done</label>
-      <button class="btn btn-danger btn-block"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 5 5L19 7"/></svg> Complete job</button>
+      <button class="btn btn-primary btn-block"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 5 5L19 7"/></svg> Complete job</button>
+      <% } %>
     </form>
   <% } else if (visit.finished_at) { %>
     <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 5 5L19 7"/></svg> Job completed</h2>
@@ -270,13 +283,14 @@
         <% if (c.comment) { %><p class="scope-comment">💬 <%= c.comment %></p><% } %>
         <% if (!c.done && !c.comment) { %><p class="muted"><%= visit.started_at ? 'Not done.' : 'Start the job to fill this in.' %></p><% } %>
       <% } else { %>
-      <form method="post" action="/visits/<%= visit.id %>/scope/<%= c.id %>" enctype="multipart/form-data" class="scope-form" data-upload data-scope-form data-photo-endpoint="/visits/<%= visit.id %>/photo" data-photo-max-age-hours="<%= photoMaxAgeHours %>" data-photo-direct="<%= photoDirect ? 1 : 0 %>" data-check-id="<%= c.id %>"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+      <form method="post" action="/visits/<%= visit.id %>/scope/<%= c.id %>" enctype="multipart/form-data" class="scope-form" data-upload data-scope-form data-photo-autoupload data-photo-endpoint="/visits/<%= visit.id %>/photo" data-photo-max-age-hours="<%= photoMaxAgeHours %>" data-photo-direct="<%= photoDirect ? 1 : 0 %>" data-check-id="<%= c.id %>"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+        <%# Photo first (it's required), then tick Done. %>
+        <label class="btn <%= c.photos.length ? '' : 'btn-primary' %> file-btn photo-pick">📷 <%= c.photos.length ? 'Add photo' : 'Take photo' %><input type="file" name="photos" accept="image/*" capture="environment" multiple hidden class="file-count"></label>
         <label class="scope-done"><input type="checkbox" name="done" <%= c.done ? 'checked' : '' %> data-tick-save> Done</label>
-        <label class="btn file-btn photo-pick">📷 Take photo<input type="file" name="photos" accept="image/*" capture="environment" multiple hidden class="file-count"></label>
         <div class="photo-previews" data-upload-previews hidden></div>
         <p class="upload-status muted" data-upload-status hidden></p>
-        <textarea name="comment" rows="2" maxlength="2000" placeholder="Comment (needed if not done)"><%= c.comment || '' %></textarea>
-        <button class="btn btn-primary btn-block">Save</button>
+        <textarea name="comment" rows="2" maxlength="2000" placeholder="Not done? Say why here, then tap Save comment"><%= c.comment || '' %></textarea>
+        <button class="btn btn-block">Save comment</button>
       </form>
       <% } %>
       <% if (c.photos.length) { %>

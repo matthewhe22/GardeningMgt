@@ -149,23 +149,27 @@ document.querySelectorAll('input[type=file].file-count').forEach((input) => {
   }
 })();
 
-// --- Task photo buttons upload as soon as the photo is taken ---
+// --- Task and checklist photos upload as soon as the photo is taken ---
+// (no separate Save tap to forget). Not for the change event the uploader
+// fires itself to show a refused photo (gmgtRestoring), which would otherwise
+// retry in a loop.
 document.querySelectorAll('form[data-photo-autoupload] input[type=file]').forEach((input) => {
-  input.addEventListener('change', (e) => {
-    // Only a real camera pick — not the refresh fired after a failed upload,
-    // which would otherwise retry in a loop.
-    if (!e.isTrusted || !input.files || !input.files.length || !input.form) return;
-    if (input.form.requestSubmit) input.form.requestSubmit(); else input.form.submit();
+  input.addEventListener('change', () => {
+    const form = input.form;
+    if (!form || !input.files || !input.files.length) return;
+    if (form.dataset.gmgtRestoring === '1' || form.dataset.gmgtSubmitting === '1') return;
+    if (form.requestSubmit) form.requestSubmit(); else form.submit();
   });
 });
 
-// --- Ticking "Done" saves the item straight away (unless photos are waiting) ---
+// --- Ticking "Done" saves the item straight away ---
 document.querySelectorAll('input[data-tick-save]').forEach((box) => {
   box.addEventListener('change', () => {
     const form = box.form;
     if (!form) return;
-    const pending = [...form.querySelectorAll('input[type=file]')].some((i) => i.files && i.files.length);
-    if (pending) return; // the gardener will tap Save to upload the photos too
+    // Saves straight away — with any photo still waiting, which goes up too
+    // (it used to wait for Save, so "photo, tick, next item" lost both).
+    if (form.dataset.gmgtSubmitting === '1') return;
     if (form.requestSubmit) form.requestSubmit(); else form.submit();
   });
 });
@@ -374,16 +378,18 @@ function shrinkPhotos(fd) {
 // photos in the form body. Each photo is instead:
 //   1. dated from its own EXIF capture time (read BEFORE compressing, since a
 //      canvas re-encode drops EXIF) and rejected on the spot if it's too old;
-//   2. re-encoded to a high-resolution JPEG (long edge 2560px, q≈0.85) with the
+//   2. re-encoded to a JPEG with a 1920px long edge (q≈0.8) — about a third of the
+//      bytes of 2560px/0.85, so a photo goes up in seconds on 4G, and still
+//      plenty for the report and zooming in on detail — with the
 //      original EXIF block put back (orientation reset) so the server can
 //      verify the capture time itself;
 //   3. uploaded on its own request with progress — the next photo is being
 //      compressed while the current one uploads.
 // One photo per request keeps every body well under the host's ~4.5 MB cap no
 // matter how many photos are taken, and a failure costs one photo, not all.
-const LIVE_MAX_EDGE = 2560;
-const LIVE_QUALITY = 0.85;
-const LIVE_KEEP_ORIGINAL_UNDER = 1.5 * 1024 * 1024; // small camera JPEGs go as-is
+const LIVE_MAX_EDGE = 1920;
+const LIVE_QUALITY = 0.8;
+const LIVE_KEEP_ORIGINAL_UNDER = 900 * 1024; // small camera JPEGs go as-is
 const LIVE_MAX_BYTES = 3.8 * 1024 * 1024;           // per-request safety margin under 4.5 MB
 
 function decodeImage(file) {
@@ -434,7 +440,7 @@ async function prepareLivePhoto(file, maxAgeHours, maxBytes = LIVE_MAX_BYTES) {
   }
   const app1 = Exif && isJpeg ? Exif.extractApp1(bytes) : null;
   let blob = null;
-  for (const [edge, q] of [[LIVE_MAX_EDGE, LIVE_QUALITY], [LIVE_MAX_EDGE, 0.75], [2048, 0.75]]) {
+  for (const [edge, q] of [[LIVE_MAX_EDGE, LIVE_QUALITY], [LIVE_MAX_EDGE, 0.7], [1600, 0.7]]) {
     blob = await encodeJpeg(img, edge, q);
     if (blob && blob.size + (app1 ? app1.length : 0) <= LIVE_MAX_BYTES) break;
   }
@@ -613,7 +619,8 @@ async function uploadLivePhotos(form) {
     const dt = new DataTransfer();
     failed.forEach((f) => dt.items.add(f));
     inputs.forEach((inp, idx) => { inp.files = idx === 0 ? dt.files : new DataTransfer().files; });
-    inputs.forEach((inp) => inp.dispatchEvent(new Event('change')));
+    form.dataset.gmgtRestoring = '1'; // our own change event: don't auto-upload again
+    try { inputs.forEach((inp) => inp.dispatchEvent(new Event('change'))); } finally { delete form.dataset.gmgtRestoring; }
   } catch (_) {
     inputs.forEach((inp) => { inp.value = ''; });
   }
@@ -1041,3 +1048,23 @@ onWindow('resize', () => { if (!navigator.onLine) showNet(); });
   // Coming back with the Back button can restore the sheet open: close it.
   window.addEventListener('pageshow', () => { toggle.checked = false; sync(); });
 })();
+
+
+
+// Leaving a job page with a photo that hasn't gone up yet: ask first.
+window.addEventListener('beforeunload', (e) => {
+  const waiting = [...document.querySelectorAll('form[data-upload] input[type=file]')]
+    .some((i) => i.files && i.files.length && i.form && i.form.dataset.gmgtSubmitting !== '1');
+  if (waiting) { e.preventDefault(); e.returnValue = ''; }
+});
+
+// "Next: <item>" in the job's action bar: open that checklist item in place.
+document.querySelectorAll('a[data-open-item]').forEach((a) => {
+  a.addEventListener('click', (e) => {
+    const el = document.getElementById('check-' + a.dataset.openItem);
+    if (!el) return; // fall back to the ?item= link
+    e.preventDefault();
+    el.open = true;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+});

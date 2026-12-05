@@ -30,7 +30,8 @@
 <div class="grid dash-grid">
   <section class="card">
     <div class="card-head">
-      <h2>Today's visits<% if (staff) { %> (all gardeners)<% } %></h2>
+      <% const doneToday = todayVisits.filter(v => ['completed', 'approved'].includes(v.status)).length; %>
+      <h2>Today's visits<% if (staff) { %> (all gardeners)<% } %><% if (todayVisits.length) { %> <span class="muted">· <%= doneToday %> of <%= todayVisits.length %> done</span><% } %></h2>
       <% if (todayVisits.length > 1) { %>
         <% if (staff) { %>
         <form method="post" action="/routes/optimize-all" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
