@@ -44,17 +44,23 @@ router.get('/', asyncHandler(async (req, res) => {
     ORDER BY (t.status = 'done'), COALESCE(t.due_date, v.scheduled_date, '9999-12-31')`;
   const { rows: tasks, total, totalPages } = await paginate(q, tasksSql, args, page);
   const gardeners = await q("SELECT id, name FROM users WHERE role = 'gardener' AND active");
-  res.render('tasks/index', { title: 'Tasks', tasks, gardeners, staff, status, page, total, totalPages });
+  res.render('tasks/index', { title: 'Tasks', tasks, gardeners, staff, status, page, total, totalPages,
+    flash: req.query.error === 'assignee' ? 'Choose an active gardener to assign the task to.' : null });
 }));
 
 // Standalone task (not tied to a visit)
 router.post('/', requireRole('supervisor'), asyncHandler(async (req, res) => {
-  const { title, description, assignee_id, due_date } = req.body;
+  const { title, description } = req.body;
   if ((title || '').trim()) {
+    // Only an active gardener can be assigned; a bad date is left blank.
+    const pick = /^\d+$/.test(req.body.assignee_id || '') ? Number(req.body.assignee_id) : null;
+    const assignee = pick && await q1("SELECT id FROM users WHERE id = $1 AND role = 'gardener' AND active", [pick]);
+    if (pick && !assignee) return res.redirect('/tasks?error=assignee');
+    const dueDate = isValidDate(req.body.due_date) ? req.body.due_date : null;
     const { id } = await q1(`
       INSERT INTO tasks (title, description, assignee_id, due_date, created_by)
       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [title.trim(), description || null, assignee_id || null, due_date || null, req.user.id]);
+      [title.trim(), description || null, pick || null, dueDate, req.user.id]);
     await logActivity(req.user.id, 'task.create', 'task', id, `Created task "${title.trim()}"`);
   }
   res.redirect('/tasks');
@@ -71,6 +77,9 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
   const { title, description } = req.body;
   if (!(title || '').trim()) return safeRedirectBack(req, res, '/tasks');
   const assigneeId = /^\d+$/.test(req.body.assignee_id || '') ? Number(req.body.assignee_id) : null;
+  if (assigneeId && !(await q1("SELECT 1 AS ok FROM users WHERE id = $1 AND role = 'gardener' AND active", [assigneeId]))) {
+    return res.redirect('/tasks?error=assignee');
+  }
   const dueDate = isValidDate(req.body.due_date) ? req.body.due_date : null;
   await q(
     'UPDATE tasks SET title = $1, description = $2, assignee_id = $3, due_date = $4 WHERE id = $5',

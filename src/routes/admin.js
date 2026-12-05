@@ -121,6 +121,13 @@ router.get('/properties', requireRole('supervisor'), asyncHandler(async (req, re
   });
 }));
 
+/** A typed latitude/longitude, or null when blank or not a real coordinate. */
+function coord(v, max) {
+  if (v == null || String(v).trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && Math.abs(n) <= max ? n : null;
+}
+
 router.post('/properties', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const { name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
     billing_name, billing_address, billing_email } = req.body;
@@ -129,8 +136,8 @@ router.post('/properties', requireRole('supervisor'), asyncHandler(async (req, r
   if (!managers.ok) return res.redirect('/admin/properties?error=manager');
   // Coordinates power route optimization. If they weren't entered, derive them
   // from the address automatically (best-effort — a save never fails on this).
-  let latN = lat ? Number(lat) : null;
-  let lngN = lng ? Number(lng) : null;
+  let latN = coord(lat, 90);
+  let lngN = coord(lng, 180);
   if ((latN == null || lngN == null)) {
     try {
       const geo = await geocodeAddress(address.trim());
@@ -227,7 +234,7 @@ router.post('/properties/import', requireRole('supervisor'),
 // ticked, or whenever latitude/longitude are left blank.
 router.post('/properties/:id/update', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const existing = await q1(`SELECT id, address,
+  const existing = await q1(`SELECT id, address, lat, lng,
       ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = properties.id ORDER BY pm.user_id) AS manager_ids
     FROM properties WHERE id = $1`, [id]);
   if (!existing) return res.redirect('/admin/properties');
@@ -236,9 +243,14 @@ router.post('/properties/:id/update', requireRole('supervisor'), asyncHandler(as
   const { name, address, contact_name, contact_phone, contact_email, lat, lng, lots, notes,
     billing_name, billing_address, billing_email } = req.body;
   if (!(name || '').trim() || !(address || '').trim()) return res.redirect('/admin/properties');
-  const redetect = req.body.regeocode === 'on';
-  let latN = (!redetect && lat) ? Number(lat) : null;
-  let lngN = (!redetect && lng) ? Number(lng) : null;
+  // A new address with the old coordinates still in the form (not typed in
+  // afresh) means the map position is out of date: look it up again.
+  const same = (a, b) => a != null && b != null && Math.abs(Number(a) - Number(b)) < 1e-4;
+  const movedAddress = (existing.address || '').trim() !== (address || '').trim();
+  const keptOldCoords = same(coord(lat, 90), existing.lat) && same(coord(lng, 180), existing.lng);
+  const redetect = req.body.regeocode === 'on' || (movedAddress && keptOldCoords);
+  let latN = !redetect ? coord(lat, 90) : null;
+  let lngN = !redetect ? coord(lng, 180) : null;
   if (redetect || latN == null || lngN == null) {
     try {
       const g = await geocodeAddress(address.trim());
@@ -320,6 +332,24 @@ router.post('/users', requireRole(), asyncHandler(async (req, res) => {
 
 // How many *other* active admins exist besides `id` — used to stop a
 // role-change or deactivation from leaving the business with zero admins.
+/**
+ * Unassign a gardener's upcoming visits and contracts, so the work shows as
+ * needing a gardener rather than staying with someone who will never see it
+ * (and getting reminders sent to them). Used when a gardener is disabled or
+ * moved to another role. Returns { visits, jobs } counts.
+ */
+async function releaseGardenerWork(userId, actorId, name, why) {
+  const { today: businessToday } = require('../time');
+  const visits = await q(`UPDATE visits SET gardener_id = NULL, route_order = NULL WHERE gardener_id = $1 AND status = 'scheduled'
+    AND scheduled_date >= $2 RETURNING id`, [userId, businessToday()]);
+  const jobs = await q('UPDATE jobs SET gardener_id = NULL WHERE gardener_id = $1 AND active RETURNING id', [userId]);
+  if (visits.length || jobs.length) {
+    await logActivity(actorId, 'user.toggle', 'user', userId,
+      `${why} ${name}: unassigned ${visits.length} upcoming visit(s) and ${jobs.length} contract(s)`);
+  }
+  return { visits: visits.length, jobs: jobs.length };
+}
+
 async function activeAdminCountExcluding(id) {
   const { c } = await q1(
     "SELECT COUNT(*)::int AS c FROM users WHERE role = 'admin' AND active AND id <> $1", [id]);
@@ -353,6 +383,12 @@ router.post('/users/:id/update', requireRole(), asyncHandler(async (req, res) =>
     throw e;
   }
   await logActivity(req.user.id, 'user.update', 'user', id, `Updated details for ${name.trim()}`);
+  // No longer a gardener: their upcoming visits would sit with someone who
+  // never sees them (only gardeners get a day's jobs). Release them.
+  if (existing.role === 'gardener' && role !== 'gardener') {
+    const r = await releaseGardenerWork(id, req.user.id, name.trim(), 'Moved from gardener');
+    if (r.visits || r.jobs) return res.redirect(`/admin/users?updated=1&unassigned=${r.visits}&contracts=${r.jobs}`);
+  }
   res.redirect('/admin/users?updated=1');
 }));
 
@@ -414,15 +450,8 @@ router.post('/users/:id/toggle', requireRole(), asyncHandler(async (req, res) =>
     // so the work shows up as needing a gardener (rather than staying with
     // someone who will never see it, and getting reminders sent to them).
     if (toggled && !toggled.active && toggled.role === 'gardener') {
-      const { today: businessToday } = require('../time');
-      const visits = await q(`UPDATE visits SET gardener_id = NULL WHERE gardener_id = $1 AND status = 'scheduled'
-        AND scheduled_date >= $2 RETURNING id`, [id, businessToday()]);
-      const jobs = await q('UPDATE jobs SET gardener_id = NULL WHERE gardener_id = $1 AND active RETURNING id', [id]);
-      if (visits.length || jobs.length) {
-        await logActivity(req.user.id, 'user.toggle', 'user', id,
-          `Disabled ${toggled.name}: unassigned ${visits.length} upcoming visit(s) and ${jobs.length} contract(s)`);
-        return res.redirect(`/admin/users?unassigned=${visits.length}&contracts=${jobs.length}`);
-      }
+      const r = await releaseGardenerWork(id, req.user.id, toggled.name, 'Disabled');
+      if (r.visits || r.jobs) return res.redirect(`/admin/users?unassigned=${r.visits}&contracts=${r.jobs}`);
     }
   }
   res.redirect('/admin/users');

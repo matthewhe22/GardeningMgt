@@ -507,4 +507,71 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     assert.deepStrictEqual(after.map((n) => n.user_id), [m1Id, gId]);
     assert.match(after[1].message, /"Burst pipe", is resolved/);
   });
+
+  await t.test('moving work between gardeners: stop numbers reset, a role change releases visits', async () => {
+    const { today } = require('../../src/time');
+    const g1 = await ensureUser(`pr-ga-${run}@pr-test.dev`, 'Pr Gardener A', 'gardener');
+    const g2 = await ensureUser(`pr-gb-${run}@pr-test.dev`, 'Pr Gardener B', 'gardener');
+    const s = await site('Move Site', 100);
+    const mk = () => q1(`INSERT INTO visits (property_id, gardener_id, scheduled_date, route_order)
+      VALUES ($1, $2, $3, 3) RETURNING id`, [s.id, g1, today()]);
+    // Edit one visit: new gardener -> no stop number; same gardener and date -> kept.
+    const a = await mk();
+    await admin.agent.post(`/visits/${a.id}/update`).type('form').send({ gardener_id: g2, scheduled_date: today(), status: 'scheduled', status_was: 'scheduled', _csrf: admin.csrf });
+    assert.strictEqual((await q1('SELECT route_order FROM visits WHERE id = $1', [a.id])).route_order, null);
+    const b = await q1(`INSERT INTO visits (property_id, gardener_id, scheduled_date, route_order) VALUES ($1, $2, $3, 2) RETURNING id`, [s.id, g2, today()]);
+    await admin.agent.post(`/visits/${b.id}/update`).type('form').send({ gardener_id: g2, scheduled_date: today(), status: 'scheduled', status_was: 'scheduled', notes: 'gate code 1234', _csrf: admin.csrf });
+    assert.strictEqual((await q1('SELECT route_order FROM visits WHERE id = $1', [b.id])).route_order, 2);
+    // Bulk reassign clears it too.
+    const c = await mk();
+    await admin.agent.post('/visits/bulk').type('form').send({ visit_ids: [c.id], bulk_action: 'reassign', gardener_id: g2, _csrf: admin.csrf });
+    assert.deepStrictEqual(await q1('SELECT gardener_id, route_order FROM visits WHERE id = $1', [c.id]), { gardener_id: g2, route_order: null });
+    // Gardener A becomes a supervisor: their upcoming visit is released.
+    const d = await mk();
+    const r = await admin.agent.post(`/admin/users/${g1}/update`).type('form')
+      .send({ name: 'Pr Gardener A', email: `pr-ga-${run}@pr-test.dev`, role: 'supervisor', _csrf: admin.csrf });
+    assert.match(r.headers.location, /unassigned=1/);
+    assert.strictEqual((await q1('SELECT gardener_id FROM visits WHERE id = $1', [d.id])).gardener_id, null);
+    // A standalone task can only go to an active gardener.
+    const t1 = await admin.agent.post('/tasks').type('form').send({ title: 'Check sprinklers', assignee_id: g1, _csrf: admin.csrf });
+    assert.strictEqual(t1.headers.location, '/tasks?error=assignee');
+    const t2 = await admin.agent.post('/tasks').type('form').send({ title: 'Check sprinklers', assignee_id: g2, due_date: 'junk', _csrf: admin.csrf });
+    assert.strictEqual(t2.headers.location, '/tasks');
+  });
+
+  await t.test("changing a contract's time window moves its upcoming visits", async () => {
+    const { today } = require('../../src/time');
+    const s = await site('Window Site', 100);
+    await q("UPDATE jobs SET time_window = '08:00-10:00', frequency = 'weekly' WHERE id = $1", [s.jobId]);
+    const same = await q1(`INSERT INTO visits (job_id, property_id, scheduled_date, time_window) VALUES ($1, $2, $3, '08:00-10:00') RETURNING id`, [s.jobId, s.id, today()]);
+    const own = await q1(`INSERT INTO visits (job_id, property_id, scheduled_date, time_window) VALUES ($1, $2, ($3::date + 7), '14:00-15:00') RETURNING id`, [s.jobId, s.id, today()]);
+    await admin.agent.post(`/jobs/${s.jobId}/update`).type('form')
+      .send({ frequency: 'weekly', time_window: '09:00-11:00', active: 'on', gardening_fee: '100', _csrf: admin.csrf });
+    assert.strictEqual((await q1('SELECT time_window FROM visits WHERE id = $1', [same.id])).time_window, '09:00-11:00');
+    assert.strictEqual((await q1('SELECT time_window FROM visits WHERE id = $1', [own.id])).time_window, '14:00-15:00');
+  });
+
+  await t.test("a site's new address gets fresh map coordinates; a typed one or an unchanged address is kept", async () => {
+    const http = require('http');
+    const geo = http.createServer((req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify([{ lat: '-37.5', lon: '145.5' }])); });
+    await new Promise((r) => geo.listen(0, '127.0.0.1', r));
+    const prev = process.env.GEOCODER_URL;
+    process.env.GEOCODER_URL = `http://127.0.0.1:${geo.address().port}/search`;
+    try {
+      const p = await q1(`INSERT INTO properties (name, address, lat, lng) VALUES ($1, '1 Old St', -33.86, 151.2) RETURNING id`, [`Geo ${run}`]);
+      const save = (body) => admin.agent.post(`/admin/properties/${p.id}/update`).type('form').send({ name: `Geo ${run}`, _csrf: admin.csrf, ...body });
+      const at = async () => { const r = await q1('SELECT lat, lng FROM properties WHERE id = $1', [p.id]); return [Number(r.lat.toFixed(2)), Number(r.lng.toFixed(2))]; };
+      await save({ address: '1 Old St', lat: '-33.86', lng: '151.2' });
+      assert.deepStrictEqual(await at(), [-33.86, 151.2], 'same address: kept');
+      await save({ address: '9 New Rd', lat: '-33.86', lng: '151.2' });
+      assert.deepStrictEqual(await at(), [-37.5, 145.5], 'new address, old coordinates: looked up again');
+      await save({ address: '10 Other Rd', lat: '-34', lng: '150' });
+      assert.deepStrictEqual(await at(), [-34, 150], 'coordinates typed in: used');
+      await save({ address: '10 Other Rd', lat: 'abc', lng: '999' });
+      assert.deepStrictEqual(await at(), [-37.5, 145.5], 'not coordinates: looked up');
+    } finally {
+      if (prev == null) delete process.env.GEOCODER_URL; else process.env.GEOCODER_URL = prev;
+      geo.close();
+    }
+  });
 });

@@ -164,10 +164,19 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
       // individually reassigned (a "replacement" differs from the old default).
       if (gardener !== job.gardener_id) {
         await tx.q(`
-          UPDATE visits SET gardener_id = $1
+          UPDATE visits SET gardener_id = $1, route_order = NULL
           WHERE job_id = $2 AND status = 'scheduled' AND scheduled_date >= $4
             AND (gardener_id IS NOT DISTINCT FROM $3)`,
           [gardener, job.id, job.gardener_id, businessToday()]);
+      }
+      // Same for the time window: upcoming visits still on the old window
+      // move to the new one (one set individually is left alone).
+      if ((time_window || null) !== (job.time_window || null)) {
+        await tx.q(`
+          UPDATE visits SET time_window = $1
+          WHERE job_id = $2 AND status = 'scheduled' AND scheduled_date >= $4
+            AND (time_window IS NOT DISTINCT FROM $3)`,
+          [time_window || null, job.id, job.time_window || null, businessToday()]);
       }
       return rebuild ? rebuildScheduleTx(tx, job.id) : 0;
     });

@@ -37,7 +37,7 @@ function getVisit(id) {
            -- the site's OC managers (any of them may approve)
            ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id ORDER BY pm.user_id) AS manager_ids,
            (SELECT string_agg(m.name, ', ' ORDER BY m.name) FROM property_managers pm
-              JOIN users m ON m.id = pm.user_id WHERE pm.property_id = p.id) AS manager_names
+              JOIN users m ON m.id = pm.user_id AND m.active WHERE pm.property_id = p.id) AS manager_names
     FROM visits v
     JOIN properties p ON p.id = v.property_id
     LEFT JOIN users u ON u.id = v.gardener_id
@@ -249,7 +249,10 @@ router.post('/bulk', requireRole('supervisor'), asyncHandler(async (req, res) =>
       gardener = g;
     }
     // Only visits not yet worked: completed/approved work keeps who did it.
-    const updated = await q(`UPDATE visits SET gardener_id = $1 WHERE id = ANY($2::int[]) AND status = 'scheduled' RETURNING id`,
+    // A stop number belongs to a gardener's day: it doesn't carry over to someone else's.
+    const updated = await q(`UPDATE visits SET gardener_id = $1,
+        route_order = CASE WHEN gardener_id IS DISTINCT FROM $1 THEN NULL ELSE route_order END
+      WHERE id = ANY($2::int[]) AND status = 'scheduled' RETURNING id`,
       [gardener ? gardener.id : null, ids]);
     await logActivity(req.user.id, 'visit.bulk_reassign', 'visit', null,
       `Reassigned ${updated.length} visit(s) to ${gardener ? gardener.name : 'Unassigned'}`);
@@ -531,6 +534,7 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     // gardener completing, an approval) is never overwritten.
     updated = await q1(`
       UPDATE visits SET gardener_id = $1, scheduled_date = $2, time_window = $3, status = $4, notes = $5,
+        route_order = CASE WHEN gardener_id IS DISTINCT FROM $1 OR scheduled_date IS DISTINCT FROM $2::date THEN NULL ELSE route_order END,
         duration_minutes = CASE WHEN $6::int IS NOT NULL THEN $6::int
           WHEN $8 AND started_at IS NOT NULL THEN ${WORKED_MINUTES_SQL}
           ELSE duration_minutes END,

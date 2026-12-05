@@ -71,7 +71,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
   const args = [Number(req.params.id) || 0];
   const job = await q1(`SELECT ${JOB_COLUMNS},
       ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id) AS manager_ids,
-      ARRAY(SELECT m.name FROM property_managers pm JOIN users m ON m.id = pm.user_id
+      ARRAY(SELECT m.name FROM property_managers pm JOIN users m ON m.id = pm.user_id AND m.active
             WHERE pm.property_id = p.id ORDER BY m.name) AS manager_names
     ${JOB_JOINS} WHERE v.id = $1`, args);
   // 404 (not 403) for another manager's site, so job ids don't leak.

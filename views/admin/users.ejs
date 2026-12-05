@@ -9,7 +9,7 @@
 <% if (locals.reset) { %><p class="alert alert-ok">Password reset.</p><% } %>
 <% if (locals.linkSent) { %><p class="alert alert-ok">Set-password link emailed.</p><% } %>
 <% if (locals.invited) { %><p class="alert alert-ok">User created and emailed a link to choose their password (valid for 7 days).</p><% } %>
-<% if (locals.unassigned) { %><p class="alert alert-ok">Gardener disabled. <%= unassigned.visits %> upcoming visit(s) and <%= unassigned.contracts %> contract(s) are now unassigned — reassign them from Visits and Contracts.</p><% } %>
+<% if (locals.unassigned) { %><p class="alert alert-ok"><%= locals.updated ? 'Saved — no longer a gardener.' : 'Gardener disabled.' %> <%= unassigned.visits %> upcoming visit(s) and <%= unassigned.contracts %> contract(s) are now unassigned — reassign them from Visits and Contracts.</p><% } %>
 <% if (locals.error) { %>
 <p class="alert alert-error">
   <% if (error === 'dupemail') { %>That email address is already in use by another account.

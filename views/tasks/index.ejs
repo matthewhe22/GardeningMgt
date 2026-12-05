@@ -1,5 +1,6 @@
 <%- include('../partials/header') %>
 <h1>Tasks</h1>
+<% if (locals.flash) { %><p class="alert alert-error"><%= flash %></p><% } %>
 
 <div class="card">
   <form method="get" class="filter-row">

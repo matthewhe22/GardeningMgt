@@ -51,7 +51,7 @@ function splitForReorder(visits) {
 // Route planner: pick gardener + date, view ordered stops, optimize.
 router.get('/', asyncHandler(async (req, res) => {
   const staff = isStaff(req.user);
-  const date = req.query.date || businessToday();
+  const date = require('../recurrence').isValidDate(req.query.date) ? req.query.date : businessToday();
   const gardenerId = staff ? Number(req.query.gardener_id || 0) : req.user.id;
   const gardeners = await q("SELECT id, name FROM users WHERE role = 'gardener' AND active");
   const visits = gardenerId ? await loadDayVisits(gardenerId, date) : [];
@@ -74,7 +74,7 @@ router.get('/', asyncHandler(async (req, res) => {
 router.post('/optimize', asyncHandler(async (req, res) => {
   const date = req.body.date;
   const gardenerId = isStaff(req.user) ? Number(req.body.gardener_id) : req.user.id;
-  if (!gardenerId || !date) return res.redirect('/routes');
+  if (!gardenerId || !require('../recurrence').isValidDate(date)) return res.redirect('/routes');
 
   const visits = await loadDayVisits(gardenerId, date);
   const { pinned, reorderable, startAt } = splitForReorder(visits);
