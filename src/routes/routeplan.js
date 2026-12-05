@@ -96,6 +96,7 @@ router.post('/optimize', asyncHandler(async (req, res) => {
 // gardener's request hits by default is the concern, not raw throughput.
 router.post('/optimize-all', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const date = req.body.date;
+  if (!require('../recurrence').isValidDate(date)) return res.redirect('/routes');
   const gardeners = await q("SELECT id FROM users WHERE role = 'gardener' AND active");
   const perGardener = await mapWithConcurrency(gardeners, 3, async (g) => {
     const visits = await loadDayVisits(g.id, date);

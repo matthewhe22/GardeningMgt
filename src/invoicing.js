@@ -262,9 +262,16 @@ async function autoInvoiceAndEmail(visitId) {
     // Only a still-draft invoice needs sending — if it's already sent/paid/
     // void (e.g. staff acted on it manually before this background task ran),
     // leave it alone.
-    const current = await q1('SELECT status FROM invoices WHERE id = $1', [result.invoiceId]);
-    if (!current || current.status !== 'draft') return result;
-    const sent = await emailInvoice(result.invoiceId, { userId: null });
+    // Two taps (or the approval and the "Create & send" button) can get here at
+    // once: an advisory lock per invoice makes them take turns, and the one
+    // that waited sees it was already sent instead of emailing it again.
+    const sent = await withTransaction(async (tx) => {
+      await tx.q("SELECT pg_advisory_xact_lock(hashtext('invoice-email'), $1)", [result.invoiceId]);
+      const current = await tx.q1('SELECT status FROM invoices WHERE id = $1', [result.invoiceId]);
+      if (!current || current.status !== 'draft') return 'already';
+      return emailInvoice(result.invoiceId, { userId: null });
+    });
+    if (sent === 'already') return result;
     return { ...result, emailed: !!(sent && sent.ok) };
   } catch (e) {
     // Detail goes to server logs only, matching archiveToOneDrive's own

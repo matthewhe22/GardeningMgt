@@ -319,8 +319,22 @@ app.use('/admin', requireLogin, denyManager, require('./routes/admin'));
 app.use((req, res) => {
   res.status(404).render('error', { title: 'Not found', message: 'Page not found.' });
 });
+// Postgres rejecting a value from the URL or a form (an id like "abc", "1.5"
+// or a 20-digit number, a date like "2026-13-45"): that's a bad link or form,
+// not a server fault.
+const BAD_INPUT_CODES = new Set(['22P02', '22003', '22007', '22008']);
+
 app.use((err, req, res, next) => {
   const who = req.user && req.user.id;
+  if (BAD_INPUT_CODES.has(err.code) && !res.headersSent && !/\/photo(\/(presign|complete))?$/.test(req.path)) {
+    console.warn(`[bad-input] ${req.method} ${req.originalUrl} reqId=${req.id || '-'} user=${who != null ? who : '-'}: ${err.message}`);
+    // A junk id in the path is a page that doesn't exist; a junk filter or
+    // form value is a bad request.
+    const notFound = req.method === 'GET' && Object.keys(req.query).length === 0;
+    return res.status(notFound ? 404 : 400).render('error', notFound
+      ? { title: 'Not found', message: 'That page doesn’t exist — the link may be wrong or out of date.' }
+      : { title: 'Invalid request', message: 'Some of the details sent weren’t valid. Please go back and check them.' });
+  }
   console.error(`[error] ${req.method} ${req.originalUrl} reqId=${req.id || '-'} user=${who != null ? who : '-'}:`, err);
   // A rejected photo on a job page goes back to that job with a clear message
   // (instead of a dead-end error page the gardener has to navigate back from).

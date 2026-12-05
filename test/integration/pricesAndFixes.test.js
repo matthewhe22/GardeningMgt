@@ -357,6 +357,17 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     await q("DELETE FROM settings WHERE key IN ('piq_base_url', 'piq_client_id', 'piq_client_secret')");
   });
 
+  await t.test('a junk id or date in a link is "not found" / "invalid", not a server error', async () => {
+    for (const url of ['/visits/abc', '/visits/1.5', '/visits/99999999999999999999', '/invoices/abc', '/issues/1.5', '/jobs/site/abc', '/notifications/abc/open']) {
+      const r = await admin.agent.get(url);
+      assert.strictEqual(r.status, 404, url);
+    }
+    assert.strictEqual((await admin.agent.get('/visits?gardener_id=abc')).status, 200, 'a junk filter is ignored');
+    const r = await admin.agent.post('/tasks/abc/status').type('form').send({ status: 'done', _csrf: admin.csrf });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await admin.agent.post('/routes/optimize-all').type('form').send({ date: 'bad', _csrf: admin.csrf })).status, 302);
+  });
+
   await t.test('change my password in Profile', async () => {
     const id = await ensureUser(`pr-pw-${run}@pr-test.dev`, 'Pr Pw', 'gardener');
     const u = await login(`pr-pw-${run}@pr-test.dev`);
