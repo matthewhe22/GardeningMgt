@@ -19,6 +19,23 @@
   </dl>
 </div>
 
+<div class="card" id="password">
+  <h2>Change password</h2>
+  <% if (locals.pwChanged) { %><p class="alert alert-ok">Password changed. Your other devices have been signed out.</p><% } %>
+  <% if (locals.pwError) { %><p class="alert alert-error"><%= {
+    current: 'Your current password is not right.',
+    weak: 'The new password must be at least 8 characters.',
+    match: 'The two new passwords don\'t match.',
+    throttled: 'Too many attempts. Please wait a few minutes and try again.',
+  }[pwError] || 'Something went wrong — please try again.' %></p><% } %>
+  <form method="post" action="/profile/password" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+    <label class="span2">Current password <input type="password" name="current" required autocomplete="current-password"></label>
+    <label>New password <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+    <label>New password again <input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+    <button class="btn btn-primary">Change password</button>
+  </form>
+</div>
+
 <div class="card">
   <p class="muted" style="margin-top: 0">Signed in as <strong><%= user.email %></strong>. Sign out to switch accounts or hand the device to another gardener.</p>
   <form method="post" action="/logout"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>

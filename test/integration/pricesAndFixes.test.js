@@ -1,0 +1,371 @@
+// Prices per visit + the review fixes, end to end through the real routes:
+//   - approving a job at a site with no price says so (no invoice, logged), and
+//     once a price is set the manager can create & send the invoice;
+//   - a $0 draft left from before is replaced when the site gets a price;
+//   - withdrawing an approval voids its unsent draft invoice;
+//   - voiding a sent invoice emails a VOID notice to the invoice recipient;
+//   - prices: a manager sees and edits only their own sites, every change is
+//     kept in the history, junk amounts are refused;
+//   - passwords: change in Profile, "Forgot password?", admin invite links;
+//   - pasting scope items the site already has doesn't duplicate them.
+// Runs only when TEST_DATABASE_URL is set.
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const TEST_DB = process.env.TEST_DATABASE_URL;
+const reason = 'set TEST_DATABASE_URL to run integration tests';
+
+function extractCsrf(html) {
+  const m = html.match(/name="csrf-token" content="([^"]+)"/);
+  if (!m) throw new Error('no csrf-token meta tag found');
+  return m[1];
+}
+
+test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST_DB && reason }, async (t) => {
+  process.env.DATABASE_URL = TEST_DB;
+  process.env.DB_SKIP_INIT = '';
+  process.env.SESSION_SECRET = 'test-secret-for-integration-tests';
+
+  const email = require('../../src/email');
+  const sent = [];
+  email.sendMail = async (msg) => { sent.push(msg); return { ok: true, messageId: 'test' }; };
+
+  const { ready, q, q1, pool } = require('../../src/db');
+  await ready();
+  t.after(() => pool.end());
+
+  const request = require('supertest');
+  const app = require('../../src/server');
+  const bcrypt = require('bcryptjs');
+  const run = Date.now();
+
+  async function ensureUser(emailAddr, name, role) {
+    const { id } = await q1(
+      'INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id',
+      [name, emailAddr, bcrypt.hashSync('testpass123', 10), role]);
+    return id;
+  }
+  async function login(emailAddr, password = 'testpass123') {
+    const agent = request.agent(app);
+    const loginPage = await agent.get('/login');
+    const res = await agent.post('/login').type('form')
+      .send({ email: emailAddr, password, _csrf: extractCsrf(loginPage.text) });
+    if (res.status !== 302) return null;
+    return { agent, csrf: extractCsrf((await agent.get('/profile')).text) };
+  }
+  async function waitFor(fn, label) {
+    for (let i = 0; i < 50; i++) {
+      const v = await fn();
+      if (v) return v;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  }
+  async function site(name, fee, ...managerIds) {
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id',
+      [`${name} ${run}`, `1 ${name} St, Sydney NSW 2000`]);
+    for (const m of managerIds) await q('INSERT INTO property_managers (property_id, user_id) VALUES ($1, $2)', [p.id, m]);
+    const job = await q1(`INSERT INTO jobs (property_id, start_date, end_date, gardening_fee)
+      VALUES ($1, CURRENT_DATE, CURRENT_DATE + 365, $2) RETURNING id`, [p.id, fee]);
+    return { id: p.id, jobId: job.id, name: `${name} ${run}` };
+  }
+  async function visitAt(s) {
+    const v = await q1(`INSERT INTO visits (job_id, property_id, scheduled_date, status, started_at, finished_at, duration_minutes)
+      VALUES ($1, $2, CURRENT_DATE, 'completed', now() - interval '1 hour', now(), 60) RETURNING id`, [s.jobId, s.id]);
+    await q(`INSERT INTO photos (filename, mime, data, visit_id) VALUES ($1, 'image/jpeg', '\\x00', $2)`,
+      [`pricetest-${run}-${v.id}.jpg`, v.id]);
+    return v;
+  }
+  const liveInvoice = (visitId) => q1(`SELECT i.id, i.status,
+      COALESCE((SELECT SUM(quantity * unit_price) FROM invoice_items it WHERE it.invoice_id = i.id), 0)::float AS total
+    FROM invoices i WHERE i.visit_id = $1 AND i.status <> 'void'`, [visitId]);
+
+  const adminEmail = `pr-admin-${run}@pr-test.dev`;
+  await ensureUser(adminEmail, 'Pr Admin', 'admin');
+  const m1Id = await ensureUser(`pr-m1-${run}@pr-test.dev`, 'Pr Manager 1', 'manager');
+  const m2Id = await ensureUser(`pr-m2-${run}@pr-test.dev`, 'Pr Manager 2', 'manager');
+  await ensureUser(`pr-sup-${run}@pr-test.dev`, 'Pr Super', 'supervisor');
+  const admin = await login(adminEmail);
+  const m1 = await login(`pr-m1-${run}@pr-test.dev`);
+  const sup = await login(`pr-sup-${run}@pr-test.dev`);
+
+  const unpriced = await site('Unpriced', null, m1Id);
+  const priced = await site('Priced', 120, m1Id);
+  const other = await site('Other', 99, m2Id);
+
+  await t.test('approving at a site with no price: no invoice, and the page says why', async () => {
+    const v = await visitAt(unpriced);
+    const res = await m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf });
+    assert.strictEqual(res.status, 302);
+    await waitFor(() => q1("SELECT id FROM activity_log WHERE action = 'invoice.skipped_no_price' AND entity_id = $1", [v.id]), 'skip log');
+    assert.strictEqual(await liveInvoice(v.id), null);
+    const page = await m1.agent.get(`/review/${v.id}`);
+    assert.match(page.text, /no price per visit/i);
+    // Creating the invoice by hand still needs a price…
+    let r = await m1.agent.post(`/visits/${v.id}/invoice`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /error=noprice/);
+    // …and works once one is set on the Prices page.
+    r = await m1.agent.post('/prices').type('form').send({ [`price[j${unpriced.jobId}]`]: '135', _csrf: m1.csrf });
+    assert.match(r.headers.location, /saved=1/);
+    sent.length = 0;
+    r = await m1.agent.post(`/visits/${v.id}/invoice`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /invoiced=1/);
+    const inv = await liveInvoice(v.id);
+    assert.ok(inv, 'invoice created');
+    assert.ok(Number(inv.total) > 0);
+    assert.ok(sent.some((m) => /invoice/i.test(m.subject)), 'invoice emailed');
+  });
+
+  await t.test('a $0 draft left from before is replaced once the site has a price', async () => {
+    const v = await visitAt(priced);
+    await q("UPDATE visits SET status = 'approved', approved_at = now() WHERE id = $1", [v.id]);
+    // A draft with no line items: a $0 invoice from before the site had a price.
+    const old = await q1("INSERT INTO invoices (visit_id, number, status) VALUES ($1, $2, 'draft') RETURNING id", [v.id, `ZERO-${run}`]);
+    const r = await m1.agent.post(`/visits/${v.id}/invoice`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /invoiced=1/);
+    assert.strictEqual((await q1('SELECT status FROM invoices WHERE id = $1', [old.id])).status, 'void');
+    assert.ok(Number((await liveInvoice(v.id)).total) > 0);
+  });
+
+  await t.test('a visit booked without a contract link is invoiced at the site price', async () => {
+    const v = await visitAt(priced);
+    await q('UPDATE visits SET job_id = NULL WHERE id = $1', [v.id]);
+    assert.match((await m1.agent.get(`/review/${v.id}`)).text, /\$120\.00/);
+    await m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf });
+    const inv = await waitFor(() => liveInvoice(v.id), 'invoice');
+    assert.strictEqual(inv.total, 120);
+  });
+
+  await t.test('withdrawing an approval voids its unsent draft; voiding a sent invoice emails a VOID notice', async () => {
+    const v = await visitAt(priced);
+    await m1.agent.post(`/visits/${v.id}/approve`).type('form').send({ _csrf: m1.csrf });
+    const inv = await waitFor(() => q1("SELECT id, number FROM invoices WHERE visit_id = $1 AND status = 'sent'", [v.id]), 'sent invoice');
+    // While it's sent, the approval can't be withdrawn.
+    let r = await m1.agent.post(`/visits/${v.id}/unapprove`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /error=invoiced/);
+    sent.length = 0;
+    r = await admin.agent.post(`/invoices/${inv.id}/status`).type('form').send({ status: 'void', _csrf: admin.csrf });
+    assert.strictEqual(r.status, 302);
+    await waitFor(() => sent.find((m) => /^VOID/.test(m.subject) && m.subject.includes(inv.number)), 'void notice');
+
+    // A draft (never sent) is voided quietly when the approval is withdrawn.
+    await q("UPDATE visits SET status = 'approved' WHERE id = $1", [v.id]);
+    const draft = await q1("INSERT INTO invoices (visit_id, number, status) VALUES ($1, $2, 'draft') RETURNING id", [v.id, `DRAFT-${run}`]);
+    await q("INSERT INTO invoice_items (invoice_id, description, quantity, unit_price) VALUES ($1, 'Gardening', 1, 120)", [draft.id]);
+    sent.length = 0;
+    r = await m1.agent.post(`/visits/${v.id}/unapprove`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /withdrawn=1/);
+    assert.strictEqual((await q1('SELECT status FROM invoices WHERE id = $1', [draft.id])).status, 'void');
+    assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [v.id])).status, 'completed');
+    assert.ok(!sent.some((m) => /^VOID/.test(m.subject)), 'no notice for a draft nobody received');
+  });
+
+  await t.test('prices: a manager sees and edits only their own sites; history is kept', async () => {
+    const page = await m1.agent.get('/prices');
+    assert.strictEqual(page.status, 200);
+    assert.ok(page.text.includes(priced.name));
+    assert.ok(!page.text.includes(other.name), "another manager's site is not listed");
+    assert.ok(!page.text.includes('Sync from PropertyIQ'), 'sync is admin-only');
+
+    let r = await m1.agent.post('/prices').type('form').send({
+      [`price[j${priced.jobId}]`]: '$140.50', [`price[j${other.jobId}]`]: '1', _csrf: m1.csrf,
+    });
+    assert.match(r.headers.location, /saved=1/);
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [priced.jobId])).gardening_fee), 140.5);
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [other.jobId])).gardening_fee), 99, 'not their site');
+    const job = await q1('SELECT fee_source, fee_updated_by FROM jobs WHERE id = $1', [priced.jobId]);
+    assert.deepStrictEqual([job.fee_source, job.fee_updated_by], ['manual', m1Id]);
+    const h = await q1('SELECT old_fee, new_fee, user_id FROM job_fee_history WHERE job_id = $1 ORDER BY id DESC LIMIT 1', [priced.jobId]);
+    assert.deepStrictEqual([Number(h.old_fee), Number(h.new_fee), h.user_id], [120, 140.5, m1Id]);
+
+    r = await m1.agent.post('/prices').type('form').send({ [`price[j${priced.jobId}]`]: 'lots', _csrf: m1.csrf });
+    assert.match(r.headers.location, /bad=/);
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [priced.jobId])).gardening_fee), 140.5);
+
+    // Managers can't set PIQ building ids, run the sync, or use another site's PIQ figure.
+    await m1.agent.post('/prices').type('form').send({ [`building[p${priced.id}]`]: 'B1', _csrf: m1.csrf });
+    assert.strictEqual((await q1('SELECT piq_building_id FROM properties WHERE id = $1', [priced.id])).piq_building_id, null);
+    assert.strictEqual((await m1.agent.post('/prices/sync').type('form').send({ _csrf: m1.csrf })).status, 403);
+    await q('UPDATE jobs SET piq_fee = 77 WHERE id = $1', [other.jobId]);
+    assert.strictEqual((await m1.agent.post(`/prices/${other.jobId}/use-piq`).type('form').send({ _csrf: m1.csrf })).status, 404);
+
+    // Adopting the PIQ figure on their own site switches it to PIQ.
+    await q("UPDATE jobs SET piq_fee = 150, piq_fee_note = 'test' WHERE id = $1", [priced.jobId]);
+    r = await m1.agent.post(`/prices/${priced.jobId}/use-piq`).type('form').send({ _csrf: m1.csrf });
+    assert.match(r.headers.location, /saved=1/);
+    const after = await q1('SELECT gardening_fee, fee_source FROM jobs WHERE id = $1', [priced.jobId]);
+    assert.deepStrictEqual([Number(after.gardening_fee), after.fee_source], [150, 'piq']);
+
+    // Admin sees every site and can link a PIQ building; supervisors have no Prices page.
+    const all = await admin.agent.get('/prices');
+    assert.ok(all.text.includes(other.name));
+    r = await admin.agent.post('/prices').type('form').send({ [`building[p${priced.id}]`]: 'BLD-42', _csrf: admin.csrf });
+    assert.strictEqual((await q1('SELECT piq_building_id FROM properties WHERE id = $1', [priced.id])).piq_building_id, 'BLD-42');
+    r = await admin.agent.post('/prices').type('form').send({ [`building[p${priced.id}]`]: 'bad id!', _csrf: admin.csrf });
+    assert.match(r.headers.location, /bad=/);
+    assert.strictEqual((await sup.agent.get('/prices')).status, 403);
+  });
+
+  await t.test('PIQ sync without PropertyIQ set up says so', async () => {
+    await q("DELETE FROM settings WHERE key IN ('piq_base_url', 'piq_client_id', 'piq_client_secret')");
+    const r = await admin.agent.post('/prices/sync').type('form').send({ _csrf: admin.csrf });
+    assert.match(r.headers.location, /error=piqoff/);
+  });
+
+  await t.test('PIQ sync: price per visit from transactions; a hand-set price is kept', async () => {
+    const http = require('http');
+    const { setSetting } = require('../../src/settings');
+    const piqCosts = require('../../src/piqCosts');
+    const txns = {
+      'B-AUTO': [
+        { date: '2026-01-10', amount: -150, description: 'Gardening maintenance' },
+        { transactionDate: '2099-01-01', amount: -999, description: 'Lift repair' },
+        { date: new Date().toISOString().slice(0, 10), amount: '-$172.50', supplier: { name: 'Green Garden Co' } },
+      ],
+      'B-MANUAL': [{ date: new Date().toISOString().slice(0, 10), amount: -180, description: 'garden' }],
+      'B-NONE': [{ date: new Date().toISOString().slice(0, 10), amount: -500, description: 'Cleaning' }],
+    };
+    const asked = [];
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      res.setHeader('content-type', 'application/json');
+      if (url.pathname === '/oauth/access_token') return res.end(JSON.stringify({ access_token: 'tok', expires_in: 3600 }));
+      const m = url.pathname.match(/^\/api\/buildings\/([^/]+)\/transactions$/);
+      if (m && req.headers.authorization === 'Bearer tok') {
+        asked.push(url.search);
+        return res.end(JSON.stringify({ data: url.searchParams.get('page') === '1' ? (txns[m[1]] || []) : [] }));
+      }
+      res.statusCode = 404; res.end('{}');
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    t.after(() => server.close());
+    await setSetting('piq_base_url', `http://127.0.0.1:${server.address().port}`);
+    await setSetting('piq_client_id', 'cid');
+    await setSetting('piq_client_secret', 'secret');
+
+    const auto = await site('PiqAuto', null);
+    const manual = await site('PiqManual', 120);
+    const none = await site('PiqNone', null);
+    await q("UPDATE jobs SET fee_source = 'manual' WHERE id = $1", [manual.jobId]);
+    for (const [s, b] of [[auto, 'B-AUTO'], [manual, 'B-MANUAL'], [none, 'B-NONE']]) {
+      await q('UPDATE properties SET piq_building_id = $1 WHERE id = $2', [b, s.id]);
+    }
+
+    const counts = await piqCosts.syncAll({ onlyJobIds: [auto.jobId, manual.jobId, none.jobId] });
+    assert.deepStrictEqual(
+      [counts.updated, counts.suggested, counts.nodata, counts.failed], [1, 1, 1, 0], JSON.stringify(counts));
+    assert.ok(asked.every((qs) => /from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/.test(qs)), 'date range filled in');
+
+    const a = await q1('SELECT gardening_fee, fee_source, piq_fee FROM jobs WHERE id = $1', [auto.jobId]);
+    assert.deepStrictEqual([Number(a.gardening_fee), a.fee_source, Number(a.piq_fee)], [172.5, 'piq', 172.5]);
+    const mrow = await q1('SELECT gardening_fee, fee_source, piq_fee FROM jobs WHERE id = $1', [manual.jobId]);
+    assert.deepStrictEqual([Number(mrow.gardening_fee), mrow.fee_source, Number(mrow.piq_fee)], [120, 'manual', 180],
+      'hand-set price kept, PIQ figure noted');
+    const n = await q1('SELECT gardening_fee, piq_fee, piq_fee_note FROM jobs WHERE id = $1', [none.jobId]);
+    assert.strictEqual(n.gardening_fee, null);
+    assert.match(n.piq_fee_note, /no gardening transactions/);
+    const hist = await q1('SELECT source, new_fee FROM job_fee_history WHERE job_id = $1', [auto.jobId]);
+    assert.deepStrictEqual([hist.source, Number(hist.new_fee)], ['piq', 172.5]);
+
+    // A second sync with the same data changes nothing.
+    const again = await piqCosts.syncAll({ onlyJobIds: [auto.jobId] });
+    assert.strictEqual(again.unchanged, 1);
+
+    // Preview shows what PIQ sent without saving anything.
+    await q('UPDATE jobs SET gardening_fee = 1 WHERE id = $1', [auto.jobId]);
+    const pv = await admin.agent.post('/prices/preview').type('form').send({ property_id: auto.id, _csrf: admin.csrf });
+    assert.strictEqual(pv.status, 200);
+    assert.match(pv.text, /\$172\.50 per visit/);
+    assert.match(pv.text, /Green Garden Co/);
+    assert.strictEqual(Number((await q1('SELECT gardening_fee FROM jobs WHERE id = $1', [auto.jobId])).gardening_fee), 1);
+
+    // Nightly sync runs only when switched on.
+    assert.strictEqual(await piqCosts.cronSync(), 'off');
+
+    await q("DELETE FROM settings WHERE key IN ('piq_base_url', 'piq_client_id', 'piq_client_secret')");
+  });
+
+  await t.test('change my password in Profile', async () => {
+    const id = await ensureUser(`pr-pw-${run}@pr-test.dev`, 'Pr Pw', 'gardener');
+    const u = await login(`pr-pw-${run}@pr-test.dev`);
+    const other = await login(`pr-pw-${run}@pr-test.dev`);
+    let r = await u.agent.post('/profile/password').type('form')
+      .send({ current: 'wrong', password: 'newpass456', password2: 'newpass456', _csrf: u.csrf });
+    assert.match(r.headers.location, /pwerror=current/);
+    r = await u.agent.post('/profile/password').type('form')
+      .send({ current: 'testpass123', password: 'short', password2: 'short', _csrf: u.csrf });
+    assert.match(r.headers.location, /pwerror=weak/);
+    r = await u.agent.post('/profile/password').type('form')
+      .send({ current: 'testpass123', password: 'newpass456', password2: 'newpass789', _csrf: u.csrf });
+    assert.match(r.headers.location, /pwerror=match/);
+    r = await u.agent.post('/profile/password').type('form')
+      .send({ current: 'testpass123', password: 'newpass456', password2: 'newpass456', _csrf: u.csrf });
+    assert.strictEqual(r.headers.location, '/profile?pw=1');
+    assert.strictEqual((await u.agent.get('/profile')).status, 200, 'this device stays signed in');
+    assert.strictEqual((await other.agent.get('/profile')).status, 302, 'other devices are signed out');
+    assert.ok(await login(`pr-pw-${run}@pr-test.dev`, 'newpass456'));
+    assert.strictEqual(await login(`pr-pw-${run}@pr-test.dev`, 'testpass123'), null);
+    assert.ok(id);
+  });
+
+  await t.test('forgot password: emailed link works once', async () => {
+    const addr = `pr-forgot-${run}@pr-test.dev`;
+    await ensureUser(addr, 'Pr Forgot', 'supervisor');
+    const agent = request.agent(app);
+    const csrf = extractCsrf((await agent.get('/login')).text);
+    sent.length = 0;
+    let r = await agent.post('/forgot').type('form').send({ email: addr, _csrf: csrf });
+    assert.strictEqual(r.status, 200);
+    const unknown = await agent.post('/forgot').type('form').send({ email: `nobody-${run}@pr-test.dev`, _csrf: csrf });
+    assert.strictEqual(unknown.text.replace(/csrf[^"]*"[^"]*"/g, ''), r.text.replace(/csrf[^"]*"[^"]*"/g, ''),
+      'same answer for unknown emails');
+    const mail = sent.find((m) => m.to === addr);
+    assert.ok(mail, 'reset email sent');
+    assert.strictEqual(sent.length, 1, 'nothing sent for an unknown email');
+    const path = mail.text.match(/\/reset\/[A-Za-z0-9_-]+/)[0];
+    assert.strictEqual((await agent.get(path)).status, 200);
+    r = await agent.post(path).type('form').send({ password: 'resetpass1', password2: 'nomatch11', _csrf: csrf });
+    assert.strictEqual(r.status, 400);
+    r = await agent.post(path).type('form').send({ password: 'resetpass1', password2: 'resetpass1', _csrf: csrf });
+    assert.strictEqual(r.headers.location, '/login?reset=1');
+    assert.ok(await login(addr, 'resetpass1'));
+    // Used once: it doesn't work again.
+    const again = request.agent(app);
+    const c2 = extractCsrf((await again.get('/login')).text);
+    r = await again.post(path).type('form').send({ password: 'another12', password2: 'another12', _csrf: c2 });
+    assert.strictEqual(r.status, 400);
+    assert.ok(await login(addr, 'resetpass1'));
+  });
+
+  await t.test('admin invites a new user without choosing their password', async () => {
+    const addr = `pr-invite-${run}@pr-test.dev`;
+    sent.length = 0;
+    let r = await admin.agent.post('/admin/users').type('form')
+      .send({ name: 'Pr Invitee', email: addr, password: '', role: 'manager', send_invite: 'on', _csrf: admin.csrf });
+    assert.strictEqual(r.headers.location, '/admin/users?invited=1');
+    const mail = sent.find((m) => m.to === addr);
+    assert.ok(mail && /account/i.test(mail.subject));
+    const path = mail.text.match(/\/reset\/[A-Za-z0-9_-]+/)[0];
+    const agent = request.agent(app);
+    const csrf = extractCsrf((await agent.get('/login')).text);
+    r = await agent.post(path).type('form').send({ password: 'welcome123', password2: 'welcome123', _csrf: csrf });
+    assert.strictEqual(r.headers.location, '/login?reset=1');
+    assert.ok(await login(addr, 'welcome123'));
+    // …and can send a fresh link later.
+    const id = (await q1('SELECT id FROM users WHERE email = $1', [addr])).id;
+    r = await admin.agent.post(`/admin/users/${id}/send-reset`).type('form').send({ _csrf: admin.csrf });
+    assert.strictEqual(r.headers.location, '/admin/users?linksent=1');
+  });
+
+  await t.test('scope items the site already has are not added again', async () => {
+    let r = await sup.agent.post(`/jobs/${priced.jobId}/scope`).type('form')
+      .send({ titles: 'Mow lawns\nTrim hedges', _csrf: sup.csrf });
+    assert.strictEqual(r.headers.location, `/jobs/${priced.jobId}/scope`);
+    r = await sup.agent.post(`/jobs/${priced.jobId}/scope`).type('form')
+      .send({ titles: 'mow  LAWNS\nWeed beds\nWeed beds', _csrf: sup.csrf });
+    assert.strictEqual(r.headers.location, `/jobs/${priced.jobId}/scope?msg=dupes`);
+    const titles = (await q('SELECT title FROM job_scopes WHERE job_id = $1 ORDER BY position', [priced.jobId])).map((x) => x.title);
+    assert.deepStrictEqual(titles, ['Mow lawns', 'Trim hedges', 'Weed beds']);
+  });
+});

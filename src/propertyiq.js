@@ -298,7 +298,7 @@ async function testConnection() {
 }
 
 module.exports = {
-  SETTING_KEYS, getConfig, findBuildingByAddress, getBuilding, getBuildingLots,
+  SETTING_KEYS, getConfig, getAccessToken, apiGet, findBuildingByAddress, getBuilding, getBuildingLots,
   getOwnerEmailsForBuilding, resolveOwnersForProperty, buildingAddress, testConnection,
   // Exported for unit testing of the address-matching logic.
   extractStreetNumbers, matchAddress, matchQuality,

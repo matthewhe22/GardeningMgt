@@ -6,7 +6,7 @@ const { asyncHandler } = require('../asyncHandler');
 const { pageParam, paginate } = require('../pagination');
 const { getSettings, INVOICE_SETTING_KEYS } = require('../settings');
 const { renderInvoicePdf } = require('../report');
-const { createInvoiceForVisit, invoiceWithItems, invoiceRecipient, emailInvoice } = require('../invoicing');
+const { createInvoiceForVisit, invoiceWithItems, invoiceRecipient, emailInvoice, voidInvoice } = require('../invoicing');
 
 const router = express.Router();
 
@@ -152,6 +152,12 @@ router.post('/:id/status', asyncHandler(async (req, res) => {
   if (!current) return res.redirect('/invoices');
   if (status === current.status) return res.redirect(`/invoices/${req.params.id}`);
   if (!NEXT_STATUS[current.status].includes(status)) return res.redirect(`/invoices/${req.params.id}?error=transition`);
+  if (status === 'void') {
+    // Shared path: an invoice that had been sent also gets a void notice
+    // emailed to the invoice recipient (see invoicing.voidInvoice).
+    await voidInvoice(Number(req.params.id), { userId: req.user.id, reason: `voided by ${req.user.name}` });
+    return res.redirect(`/invoices/${req.params.id}`);
+  }
   try {
     await q(`
       UPDATE invoices SET status = $1,

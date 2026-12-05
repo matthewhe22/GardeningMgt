@@ -74,6 +74,13 @@ const pool = new Pool({
   // Fail a request after 10s rather than hang to the function's time limit
   // when no connection can be made.
   connectionTimeoutMillis: 10000,
+  // Awaited by the pool before the connection is used (unlike a 'connect'
+  // event listener, whose query would overlap the caller's first one).
+  onConnect: async (client) => {
+    try { await client.query("SET TIME ZONE 'UTC'"); } catch (e) {
+      console.error('[db] failed to set session time zone to UTC:', e.message);
+    }
+  },
 });
 
 // An idle pooled connection can be closed from the other side at any time
@@ -93,10 +100,9 @@ pool.on('error', (err) => {
 // configured default TimeZone, not anything this app controls otherwise. Pin
 // every pooled connection to UTC explicitly so display is correct regardless
 // of how the server/database is configured.
-pool.on('connect', (client) => {
-  client.query("SET TIME ZONE 'UTC'").catch((e) =>
-    console.error('[db] failed to set session time zone to UTC:', e.message));
-});
+// Every pooled connection uses UTC for timestamp maths. Set through the pool's
+// onConnect hook (see the Pool options above), which the pool waits for
+// before handing the connection out, so no query can overlap it.
 
 // A hosted DB with no DB_SSL_CA connects with rejectUnauthorized: false —
 // i.e. encrypted but with no certificate-chain verification, so a
@@ -494,7 +500,7 @@ function ensureCriticalSchema() {
 
 // Bump when SCHEMA or the migrations below change, so existing databases
 // re-run the DDL exactly once instead of on every serverless cold start.
-const SCHEMA_VERSION = '21';
+const SCHEMA_VERSION = '22';
 
 /**
  * Numeric, forward-only comparison of a stored schema_version against this
@@ -630,6 +636,40 @@ async function migrateWith(db) {
       PRIMARY KEY (property_id, user_id)
     )`);
   await db.query('CREATE INDEX IF NOT EXISTS idx_property_managers_user ON property_managers (user_id)');
+  // Emailed one-time links to choose a password (src/passwordReset.js);
+  // only a hash of each token is stored.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id         SERIAL PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMP NOT NULL,
+      used_at    TIMESTAMP,
+      created_at TIMESTAMP NOT NULL DEFAULT now()
+    )`);
+  await db.query('CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id)');
+  // Price per visit (jobs.gardening_fee): where it came from, and the latest
+  // figure worked out from PropertyIQ transactions (src/prices.js, piqCosts.js).
+  await db.query("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fee_source TEXT CHECK (fee_source IN ('manual', 'piq'))");
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fee_updated_at TIMESTAMP');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fee_updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee NUMERIC(10,2)');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee_synced_at TIMESTAMP');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee_note TEXT');
+  // Prices set before sources were tracked were typed in by an admin.
+  await db.query("UPDATE jobs SET fee_source = 'manual' WHERE gardening_fee IS NOT NULL AND fee_source IS NULL");
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS job_fee_history (
+      id         SERIAL PRIMARY KEY,
+      job_id     INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      old_fee    NUMERIC(10,2),
+      new_fee    NUMERIC(10,2),
+      source     TEXT NOT NULL,
+      user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      note       TEXT,
+      changed_at TIMESTAMP NOT NULL DEFAULT now()
+    )`);
+  await db.query('CREATE INDEX IF NOT EXISTS idx_job_fee_history_job ON job_fee_history (job_id, changed_at DESC)');
   await db.query(`DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns
                WHERE table_name = 'properties' AND column_name = 'manager_id') THEN

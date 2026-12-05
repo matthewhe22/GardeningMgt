@@ -56,6 +56,7 @@
     <div class="nav-label">Workspace</div>
     <% if (managerNav) { %>
     <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
+    <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
     <% } else { %>
     <a href="/" class="nav-item<%= active('/') %>"><%- icons.home %> Dashboard</a>
     <a href="/visits" class="nav-item<%= active('/visits') %>"><%- icons.jobs %> Visits</a>
@@ -76,6 +77,8 @@
       <a href="/admin/activity" class="nav-item<%= active('/admin/activity') %>"><%- icons.activity %> Activity</a>
     <% } %>
     <% if (user.role === 'admin') { %>
+      <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
+      <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
       <a href="/admin/users" class="nav-item<%= active('/admin/users') %>"><%- icons.users %> Users</a>
       <a href="/admin/settings" class="nav-item<%= active('/admin/settings') %>"><%- icons.gear %> Settings</a>
       <a href="/admin/cleanup" class="nav-item<%= active('/admin/cleanup') %>"><%- icons.tasks %> Clean up old jobs</a>
@@ -107,6 +110,7 @@
   <div class="tabbar-inner">
     <% if (managerNav) { %>
     <%- tab('/review', icons.tasks, 'Reports') %>
+    <%- tab('/prices', icons.invoices, 'Prices') %>
     <% } else { %>
     <%- tab('/', icons.home, 'Home') %>
     <%- tab('/visits', icons.jobs, 'Visits') %>
@@ -127,6 +131,7 @@
   <div class="sheet-handle"></div>
   <% if (managerNav) { %>
   <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
+  <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
   <% } else { %>
   <a href="/issues" class="nav-item<%= active('/issues') %>"><%- icons.issues %> Issues</a>
   <a href="/jobs" class="nav-item<%= active('/jobs') %>"><%- icons.repeat %> Sites</a>

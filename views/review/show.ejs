@@ -6,8 +6,18 @@
   <% if (job.duration_minutes != null) { %> · <%= job.duration_minutes %> min on site<% } %>
   <% if (job.manager_names.length > 1) { %><br>OC managers for this site: <%= job.manager_names.join(', ') %> — any one of you can approve.<% } %></p>
 
+<% const priced = job.price_per_visit != null && Number(job.price_per_visit) > 0;
+   const liveInvoice = job.invoice_id && job.invoice_status !== 'void'; %>
 <% if (approvedNow) { %>
-  <p class="alert alert-ok">Approved. The invoice is being generated and sent.</p>
+  <p class="alert alert-ok">Approved.<%= priced ? ' The invoice is being generated and sent.' : ' No invoice was created: this site has no price per visit.' %></p>
+<% } else if (withdrawn) { %>
+  <p class="alert alert-ok">Approval withdrawn. The job is back in “Awaiting review”.</p>
+<% } else if (invoicedNow) { %>
+  <p class="alert alert-ok">Invoice created and sent.</p>
+<% } else if (flash === 'noprice') { %>
+  <p class="alert alert-error">⚠ This site has no price per visit yet. Set one on <a href="/prices">Prices</a>, then create the invoice.</p>
+<% } else if (flash === 'invoicefailed') { %>
+  <p class="alert alert-error">⚠ The invoice couldn't be created. Please tell the office.</p>
 <% } else if (flash === 'notready') { %>
   <p class="alert alert-error">⚠ This report isn't complete: some scope items are unticked without a comment, or there are no photos. Tick “Approve anyway” to approve it regardless.</p>
 <% } else if (flash === 'notcompleted' && job.status === 'approved') { %>
@@ -22,10 +32,16 @@
   <% if (job.status === 'approved') { %>
     <h2>💰 Approved</h2>
     <p>By <strong><%= job.approved_by_name || 'a manager' %></strong> on <%= fmtDateTime(job.approved_at) %>.
-      <% if (job.invoice_id && job.invoice_status !== 'void') { %>
+      <% if (liveInvoice) { %>
         Invoice <strong><%= job.invoice_number %></strong> (<%= job.invoice_status %>) —
         <a href="/invoices/<%= job.invoice_id %>/pdf">download PDF</a>.
-      <% } else { %>The invoice is being generated — refresh in a moment.<% } %></p>
+      <% } else if (!priced) { %>No invoice: this site has no price per visit. <a href="/prices">Set a price</a>, then create the invoice here.
+      <% } else if (approvedNow) { %>The invoice is being generated — refresh in a moment.
+      <% } else { %>No invoice yet.<% } %></p>
+    <% if (!liveInvoice && priced && !approvedNow) { %>
+    <form method="post" action="/visits/<%= job.id %>/invoice" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+      <button class="btn btn-primary">🧾 Create &amp; send invoice ($<%= Number(job.price_per_visit).toFixed(2) %>)</button></form>
+    <% } %>
     <form method="post" action="/visits/<%= job.id %>/unapprove" class="inline" data-confirm="Withdraw your approval? The job goes back to awaiting review."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="link-btn">Withdraw approval</button></form>
   <% } else if (job.status === 'completed') { %>
@@ -36,8 +52,9 @@
     <% if (!ready) { %><p class="alert alert-error">⚠ Not everything was filled in<%= !job.photo_count ? ' — no photos' : '' %>.</p><% } %>
     <form method="post" action="/visits/<%= job.id %>/approve" class="btn-row"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
-      <button class="btn btn-primary">✔ Approve &amp; invoice</button>
+      <button class="btn btn-primary"><%= priced ? `✔ Approve & invoice ($${Number(job.price_per_visit).toFixed(2)})` : '✔ Approve' %></button>
     </form>
+    <% if (!priced) { %><p class="muted">This site has no price per visit, so approving won't create an invoice. <a href="/prices">Set the price</a> first to bill this job.</p><% } %>
   <% } else { %>
     <h2>Not completed yet</h2>
     <p class="muted">This job is <%= job.status.replace('_', ' ') %>. It will appear for approval once the gardener completes it.</p>

@@ -32,7 +32,8 @@ const JOB_COLUMNS = `
   (SELECT COUNT(*)::int FROM photos ph WHERE ph.visit_id = v.id) AS photo_count,
   (SELECT COUNT(*)::int FROM visit_scope_checks c WHERE c.visit_id = v.id) AS check_count,
   (SELECT COUNT(*)::int FROM visit_scope_checks c WHERE c.visit_id = v.id AND c.done) AS done_count,
-  inv.id AS invoice_id, inv.number AS invoice_number, inv.status AS invoice_status`;
+  inv.id AS invoice_id, inv.number AS invoice_number, inv.status AS invoice_status,
+  (SELECT j.gardening_fee FROM jobs j WHERE j.id = COALESCE(v.job_id, (SELECT aj.id FROM jobs aj WHERE aj.property_id = v.property_id AND aj.active ORDER BY aj.id DESC LIMIT 1))) AS price_per_visit`;
 const JOB_JOINS = `
   FROM visits v
   JOIN properties p ON p.id = v.property_id
@@ -57,7 +58,8 @@ router.get('/', asyncHandler(async (req, res) => {
        WHERE v.status = 'approved' ${approvedScope}
        ORDER BY v.approved_at DESC NULLS LAST LIMIT 30`, approvedArgs),
     q(`SELECT p.id, p.name, p.address,
-         (SELECT COUNT(*)::int FROM visits v WHERE v.property_id = p.id AND v.status = 'completed') AS awaiting
+         (SELECT COUNT(*)::int FROM visits v WHERE v.property_id = p.id AND v.status = 'completed') AS awaiting,
+         (SELECT j.gardening_fee FROM jobs j WHERE j.property_id = p.id AND j.active ORDER BY j.id DESC LIMIT 1) AS price
        FROM properties p
        WHERE ${isManager(req.user) ? '' : 'EXISTS (SELECT 1 FROM property_managers pm WHERE pm.property_id = p.id) AND '}true ${sitesScope}
        ORDER BY p.name`, sitesArgs),
@@ -93,6 +95,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     job, checks, unresolved, photos, comments,
     ready: unresolved === 0 && job.photo_count > 0,
     flash: req.query.error || null, approvedNow: req.query.approved === '1',
+    withdrawn: req.query.withdrawn === '1', invoicedNow: req.query.invoiced === '1',
   });
 }));
 

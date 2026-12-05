@@ -7,11 +7,14 @@
 <% if (locals.created) { %><p class="alert alert-ok">User created.</p><% } %>
 <% if (locals.updated) { %><p class="alert alert-ok">User details updated.</p><% } %>
 <% if (locals.reset) { %><p class="alert alert-ok">Password reset.</p><% } %>
+<% if (locals.linkSent) { %><p class="alert alert-ok">Set-password link emailed.</p><% } %>
+<% if (locals.invited) { %><p class="alert alert-ok">User created and emailed a link to choose their password (valid for 7 days).</p><% } %>
 <% if (locals.unassigned) { %><p class="alert alert-ok">Gardener disabled. <%= unassigned.visits %> upcoming visit(s) and <%= unassigned.contracts %> contract(s) are now unassigned — reassign them from Visits and Contracts.</p><% } %>
 <% if (locals.error) { %>
 <p class="alert alert-error">
   <% if (error === 'dupemail') { %>That email address is already in use by another account.
   <% } else if (error === 'weak') { %>Password must be at least 8 characters.
+  <% } else if (error === 'linkfailed') { %>The set-password email couldn't be sent — check Settings → Email, or set a password for them below.
   <% } else if (error === 'lastadmin') { %>Can't do that — it would leave the business with no active admin account.
   <% } else { %>Some details were invalid — please check and try again.<% } %>
 </p>
@@ -22,7 +25,8 @@
   <form method="post" action="/admin/users" class="form-grid"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
     <label>Name <input type="text" name="name" required></label>
     <label>Email <input type="email" name="email" required></label>
-    <label>Password <input type="password" name="password" required minlength="8"></label>
+    <label>Password <input type="password" name="password" minlength="8" placeholder="Leave blank to email them a link"></label>
+    <label class="confirm-line span2"><input type="checkbox" name="send_invite" checked> If no password is entered, email them a link to choose their own (recommended)</label>
     <label>Role
       <select name="role">
         <option value="gardener">Gardener</option>
@@ -85,6 +89,12 @@
             <label>New password <input type="password" name="password" minlength="8" required placeholder="At least 8 characters"></label>
             <button class="btn">Set new password</button>
           </form>
+          <% if (u.active) { %>
+          <form method="post" action="/admin/users/<%= u.id %>/send-reset" class="inline" style="margin-top:8px"
+            data-confirm="Email <%= u.name %> a link to choose their own password?"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+            <button class="btn">✉ Email a set-password link</button>
+          </form>
+          <% } %>
         </details>
       </td>
     </tr>

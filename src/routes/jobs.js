@@ -17,6 +17,7 @@ const { applyTemplate } = require('../scopeTemplates');
 const markCustomized = (jobId) => q('UPDATE jobs SET scope_customized = true WHERE id = $1', [jobId]);
 const { pageParam, paginate } = require('../pagination');
 
+const { setPrice } = require('../prices');
 const router = express.Router();
 
 // How many future occurrences to materialize up front (the rest are created
@@ -103,8 +104,11 @@ router.post('/', requireRole('supervisor'), asyncHandler(async (req, res) => {
   try {
     await withTransaction(async (tx) => {
       const job = await tx.q1(`
-        INSERT INTO jobs (property_id, gardener_id, frequency, contract_years, start_date, end_date, time_window, gardening_fee, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        INSERT INTO jobs (property_id, gardener_id, frequency, contract_years, start_date, end_date, time_window, gardening_fee, created_by,
+                          fee_source, fee_updated_at, fee_updated_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                CASE WHEN $8::numeric IS NULL THEN NULL ELSE 'manual' END, CASE WHEN $8::numeric IS NULL THEN NULL ELSE now() END,
+                CASE WHEN $8::numeric IS NULL THEN NULL ELSE $9::int END) RETURNING *`,
         [Number(property_id), gardener, frequency, years, start_date, endDate, time_window || null, fee, req.user.id]);
       for (const d of dates) {
         await tx.q(`
@@ -142,6 +146,8 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
   }
   // Only an admin can change the fee — a supervisor submitting this form
   // (the field isn't even rendered for them) leaves it untouched.
+  // The price per visit is saved through setPrice (below) so the change is
+  // recorded with who made it.
   const fee = req.user.role === 'admin' ? parseFee(gardening_fee) : job.gardening_fee;
   const newFreq = FREQUENCIES.includes(frequency) ? frequency : job.frequency;
   const nowActive = active === 'on';
@@ -153,8 +159,8 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     // removing the visits, leaving them booked).
     n = await withTransaction(async (tx) => {
       await tx.q(`
-        UPDATE jobs SET gardener_id = $1, frequency = $2, time_window = $3, active = $4, gardening_fee = $5 WHERE id = $6`,
-        [gardener, newFreq, time_window || null, nowActive, fee, job.id]);
+        UPDATE jobs SET gardener_id = $1, frequency = $2, time_window = $3, active = $4 WHERE id = $5`,
+        [gardener, newFreq, time_window || null, nowActive, job.id]);
       // Future scheduled visits follow the new default gardener unless they were
       // individually reassigned (a "replacement" differs from the old default).
       if (gardener !== job.gardener_id) {
@@ -177,6 +183,9 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     await logActivity(req.user.id, 'job.reschedule', 'job', job.id,
       nowActive ? `Rebuilt schedule for contract #${job.id} (${newFreq}): ${n} upcoming visit(s)`
         : `Contract #${job.id} deactivated: future scheduled visits removed`);
+  }
+  if (req.user.role === 'admin' && (fee == null ? null : Number(fee)) !== (job.gardening_fee == null ? null : Number(job.gardening_fee))) {
+    await setPrice(job.id, fee, { source: 'manual', userId: req.user.id });
   }
   await logActivity(req.user.id, 'job.update', 'job', job.id, `Updated site contract #${job.id}`);
   res.redirect('/jobs');
@@ -314,15 +323,26 @@ router.post('/:id/scope', requireRole('supervisor'), asyncHandler(async (req, re
     .map((l) => l.replace(/^[\s*•\-–]+/, '').replace(/[,;]\s*$/, '').trim())
     .filter(Boolean).map((l) => l.slice(0, 300));
   let added = 0;
+  let skipped = 0;
   let full = false;
   await withTransaction(async (tx) => {
     // Lock the job row so two concurrent adds can't exceed the cap.
     await tx.q('SELECT id FROM jobs WHERE id = $1 FOR UPDATE', [job.id]);
     const { n, maxpos } = await tx.q1(
       'SELECT COUNT(*)::int AS n, COALESCE(MAX(position), 0)::int AS maxpos FROM job_scopes WHERE job_id = $1', [job.id]);
+    // Skip items the site already has (same wording, ignoring case and
+    // spacing), and repeats within the pasted list itself.
+    const norm = (t) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+    const have = new Set((await tx.q('SELECT title FROM job_scopes WHERE job_id = $1', [job.id])).map((r) => norm(r.title)));
+    const fresh = [];
+    for (const l of lines) {
+      if (have.has(norm(l))) { skipped++; continue; }
+      have.add(norm(l));
+      fresh.push(l);
+    }
     const room = MAX_SCOPES - n;
-    full = lines.length > room;
-    for (const [i, title] of lines.slice(0, Math.max(0, room)).entries()) {
+    full = fresh.length > room;
+    for (const [i, title] of fresh.slice(0, Math.max(0, room)).entries()) {
       await tx.q('INSERT INTO job_scopes (job_id, position, title) VALUES ($1, $2, $3)', [job.id, maxpos + i + 1, title]);
       added++;
     }
@@ -331,7 +351,7 @@ router.post('/:id/scope', requireRole('supervisor'), asyncHandler(async (req, re
     await markCustomized(job.id);
     await logActivity(req.user.id, 'scope.add', 'job', job.id, `Added ${added} scope item(s) to job #${job.id}`);
   }
-  res.redirect(scopeUrl(job, full ? 'full' : null));
+  res.redirect(scopeUrl(job, full ? 'full' : (skipped ? 'dupes' : null)));
 }));
 
 // Copy another job's scope items (titles + standard photos) into this one.

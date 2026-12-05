@@ -20,6 +20,7 @@ normal Node.js server.
 | Per-job comments (supervisor ↔ gardener) | Job page |
 | Invoicing per job (pre-filled from the site's gardening fee), with per-site billing name/address/email and a GST-inclusive breakdown | **Invoices** (staff), **Properties** |
 | Automatic invoice creation (from the site's set price) + emailing (PDF attached) to the invoice recipient — `admin@tocs.co` by default — when one of the site's OC managers (or an admin) approves the job report; resend from the invoice page | **Job reports** (managers), Job page, **Invoices**, **Settings** (email: SMTP2GO or SMTP, “Send invoices to”) |
+| Price per visit for every site: typed in by an admin or the site's OC manager (bulk-editable list, change history kept), or picked up from the site's PropertyIQ transaction history — on demand or nightly; a price set by hand is never overwritten, the PIQ figure is shown next to it to adopt with one click | **Prices** (admins, managers) |
 | One or more OC managers per site: each sees, is notified about and can approve only their sites' job reports (any one of a site's managers can approve; a job is approved and invoiced once) | **Properties** → OC managers, **Job reports** |
 | Reporting (visits, hours per gardener, issues, invoice totals) | **Reports** (staff) |
 | Global scope library (≤20 items + standard photos) → templates (Standard 1, 2…) → apply to all / selected sites | **Scope standards** |
@@ -28,12 +29,13 @@ normal Node.js server.
 | Live job photos: camera only, only while the job runs, rejected if older than `PHOTO_MAX_AGE_HOURS` (EXIF capture time); every scope item needs a photo before the job can be completed; compressed in the browser to 2560px and uploaded one photo per request (straight to the bucket when object storage is set up); every ad-hoc job task needs a photo too | Job page |
 | Job report emailed on completion (photos attached) to every active admin and to each of the site's OC managers, if they have job report emails on | Email |
 | OC manager/admin review → **Approve & invoice** (status `approved`, generates and sends the invoice) | **Job reports** (managers), Job page / **Jobs** → Awaiting review (admins) |
+| Password change (Profile), “Forgot password?” email link, and admin “Email a set-password link” / invite (create a user without choosing their password) | **Profile**, sign-in page, **Users** |
 | Custom logo (sidebar/top bar) and browser tab favicon, uploaded as an image and re-encoded server-side | **Settings** (admin) |
 
 ## Roles
 
 - **Admin** — everything, plus user management, prices and settings.
-- **Manager** (OC manager) — not staff. Sees only the sites assigned to them (**Properties** → OC managers; a site can have several, and any one of them can approve), on a dedicated **Job reports** page: reviews each completed job's report and approves it (which generates and sends the invoice) or withdraws an approval. Gets notifications and report emails only for their own sites, and has no access to the rest of the app. A site with no OC manager is approved by an admin.
+- **Manager** (OC manager) — not staff. Sees only the sites assigned to them (**Properties** → OC managers; a site can have several, and any one of them can approve), on a dedicated **Job reports** page (and sets their sites' price per visit on **Prices**): reviews each completed job's report and approves it (which generates and sends the invoice) or withdraws an approval. Gets notifications and report emails only for their own sites, and has no access to the rest of the app. A site with no OC manager is approved by an admin.
 - **Supervisor** — schedule jobs, manage properties/tasks/issues, optimize routes, send bulk reminders, invoicing, reports, activity log, comment on jobs.
 - **Gardener** — sees own jobs/tasks/routes, runs the job timer (with GPS), uploads photos, reports issues, comments.
 
@@ -205,7 +207,9 @@ It's safe to stop and re-run.
 own, so one failing doesn't skip the rest; a failure is recorded in the
 activity log as `system.cron_failed`. It sends reminders, books the next
 contract visits, prunes old notifications and activity, geocodes new sites,
-and then does three photo jobs:
+refreshes prices per visit from PropertyIQ (only when switched on in
+Settings → PropertyIQ; time-boxed, it carries on where it stopped the next
+night), and then does three photo jobs:
 - deletes unfinished uploads older than a day;
 - deletes bucket photos that no database row refers to any more, if they're
   older than 7 days (at most 500 per run, and never when the photos table is

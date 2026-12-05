@@ -1820,3 +1820,13 @@ details.fold[open] > summary { margin-bottom: 10px; }
 
 /* Job photo whose capture time came from the phone's clock, not the camera. */
 .photo-unverified { font-size: 0.68rem; color: var(--warning, #9a6700); font-weight: 600; }
+
+/* Prices per visit */
+.prices-table .price-input { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.prices-table .price-input input { width: 7.5em; }
+.prices-table .row-warn td:first-child { box-shadow: inset 3px 0 0 var(--warning, #9a6700); }
+.prices-table .input-sm { width: 8em; padding: 4px 6px; font-size: 0.85rem; }
+.price-history { margin: 4px 0 0; padding-left: 18px; font-size: 0.85rem; }
+.small { font-size: 0.85rem; }
+.piq-preview { margin-top: 12px; }
+.piq-raw { max-height: 240px; overflow: auto; font-size: 0.75rem; background: var(--surface-2, #f5f5f2); padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

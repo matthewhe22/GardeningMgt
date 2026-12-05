@@ -33,6 +33,7 @@
 
 <details class="card" <%= (!job.template_id || job.scope_customized || !scopes.length) ? 'open' : '' %>>
 <summary><strong>Adjust this site’s items</strong> <span class="muted">(<%= scopes.length %>/<%= max %>)<% if (job.template_id && !job.scope_customized) { %> — editing marks the site as adjusted<% } %></span></summary>
+<% if (msg === 'dupes') { %><p class="alert alert-ok">Items this site already had were skipped, so nothing is listed twice.</p><% } %>
 <% if (msg === 'full') { %><p class="alert alert-error">⚠ Limit reached — a job can have at most <%= max %> scope items. Extra lines were not added.</p><% } %>
 <% if (msg === 'badphoto') { %><p class="alert alert-error">⚠ That file isn’t a valid image.</p><% } %>
 

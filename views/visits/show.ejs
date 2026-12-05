@@ -14,6 +14,10 @@
   <% if (locals.warning === 'busy') { %>
     <p class="alert alert-error"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> Heads up: this gardener already has other visits scheduled that day — check for a clash.</p>
   <% } %>
+  <% if (locals.withdrawn) { %><p class="alert alert-ok">Approval withdrawn. The job is back in “Awaiting review” and can be edited again.</p><% } %>
+  <% if (locals.invoicedNow) { %><p class="alert alert-ok">Invoice created and sent.</p><% } %>
+  <% if (locals.flash === 'noprice') { %><p class="alert alert-error">⚠ This site has no price per visit yet. Set one on <a href="/prices">Prices</a>, then create the invoice.</p><% } %>
+  <% if (locals.flash === 'invoicefailed') { %><p class="alert alert-error">⚠ The invoice couldn't be created — see the activity log.</p><% } %>
   <% if (locals.flash === 'photos') { %>
     <p class="alert alert-error"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.1 2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5"/><path d="M12 16.8h.01"/></svg> Add at least one photo for this site before completing the job.</p>
   <% } else if (locals.flash === 'confirm') { %>
@@ -111,7 +115,12 @@
   <% if (approved) { %>
     <h2>💰 Approved for payment</h2>
     <p>By <strong><%= visit.approved_by_name || 'a manager' %></strong> on <%= fmtDateTime(visit.approved_at) %>. The job is locked.
-      <% if (invoice) { %>Invoice <a href="/invoices/<%= invoice.id %>"><%= invoice.number %></a> (<%= invoice.status %>).<% } else { %>The invoice is being generated — refresh in a moment.<% } %></p>
+      <% const priced = visit.price_per_visit != null && Number(visit.price_per_visit) > 0; %>
+      <% if (invoice && invoice.status !== 'void') { %>Invoice <a href="/invoices/<%= invoice.id %>"><%= invoice.number %></a> (<%= invoice.status %>).<% } else if (!priced) { %>No invoice: this site has no price per visit (<a href="/prices">set one</a>).<% } else { %>No invoice yet.<% } %></p>
+    <% if (canApprove && priced && !(invoice && invoice.status !== 'void')) { %>
+    <form method="post" action="/visits/<%= visit.id %>/invoice" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+      <button class="btn btn-primary">🧾 Create &amp; send invoice ($<%= Number(visit.price_per_visit).toFixed(2) %>)</button></form>
+    <% } %>
     <% if (canApprove) { %>
     <form method="post" action="/visits/<%= visit.id %>/unapprove" class="inline" data-confirm="Withdraw payment approval? The job goes back to awaiting review and can be edited again."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="link-btn">Withdraw approval</button></form>
@@ -133,7 +142,8 @@
       <form method="post" action="/visits/<%= visit.id %>/approve" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
         <input type="hidden" name="next" value="review">
         <% if (!ready) { %><label class="confirm-line"><input type="checkbox" name="force" value="1" required> Approve anyway</label><% } %>
-        <button class="btn btn-primary">✔ Approve &amp; invoice</button></form>
+        <% const pricedNow = visit.price_per_visit != null && Number(visit.price_per_visit) > 0; %>
+        <button class="btn btn-primary"><%= pricedNow ? `✔ Approve & invoice ($${Number(visit.price_per_visit).toFixed(2)})` : '✔ Approve (no price set — no invoice)' %></button></form>
       <% } else { %><span class="muted"><%= visit.manager_names ? `${visit.manager_names} (OC manager${visit.manager_ids.length > 1 ? 's — any one' : ''} for this site)` : 'An admin' %> approves this job.</span><% } %>
       <a class="btn" href="/visits/<%= visit.id %>/report" target="_blank">📄 Full report</a>
       <form method="post" action="/visits/<%= visit.id %>/report/email" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>

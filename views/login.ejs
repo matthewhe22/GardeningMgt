@@ -7,12 +7,14 @@
       <p class="muted">Sign in to manage your gardening jobs.</p>
     </div>
     <% if (error) { %><p class="alert alert-error"><%= error %></p><% } %>
+    <% if (locals.resetDone) { %><p class="alert alert-ok">Your password is set. Sign in with it now.</p><% } %>
     <form method="post" action="/login"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <% if (locals.next) { %><input type="hidden" name="next" value="<%= next %>"><% } %>
       <label>Email <input type="email" name="email" required autofocus autocomplete="username"></label>
       <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
       <button class="btn btn-primary">Sign in</button>
     </form>
+    <p class="muted" style="text-align:center;margin-bottom:0"><a href="/forgot">Forgot your password?</a></p>
   </div>
 </div>
 <%- include('partials/footer') %>

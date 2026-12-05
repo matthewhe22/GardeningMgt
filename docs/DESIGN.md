@@ -42,6 +42,10 @@ job_scopes (scope of duties per job, ≤20; library_id links to the library;
 visit_scope_checks (per-visit checklist: done, comment, title snapshot;
                     evidence photos = photos.scope_check_id)
 visits.status adds 'approved' (+ approved_at/approved_by) = approved for payment
+jobs.gardening_fee = price per visit; fee_source manual|piq, fee_updated_at/by;
+     piq_fee/piq_fee_synced_at/piq_fee_note = latest PropertyIQ figure
+job_fee_history (every price change: old → new, source, who, note)
+password_resets (sha256 of single-use emailed token, expires_at, used_at)
 activity_log (append-only audit of every mutation)
 ```
 
@@ -93,7 +97,32 @@ emailed (PDF attached) to the invoice recipient setting (`admin@tocs.co` by
 default) in the background — nothing is invoiced on completion alone. Only
 one of the site's OC managers or an admin can withdraw an approval, and only after
 the office voids its invoice, so a withdrawn job is never left billed and re-approval issues a
-fresh invoice.
+fresh invoice. Withdrawing an approval whose invoice is still an unsent draft
+voids that draft. Voiding a *sent* invoice emails a “VOID: Invoice …” notice to
+the invoice recipient. A site with no price per visit is approved without an
+invoice (logged as `invoice.skipped_no_price`, and the job page says so); once a
+price is set, the manager or an admin can **Create & send invoice** from the job.
+A visit booked without a contract link is billed at its site's active contract
+price. A leftover $0 draft is voided and replaced when the site gets a price.
+
+### Prices per visit (src/prices.js, src/piqCosts.js, /prices)
+Each site's price per visit is `jobs.gardening_fee`. **Prices** lists every
+active contract for an admin and only their own sites for an OC manager; one
+form saves the whole list (only changed rows are written; form keys are
+`price[j<jobId>]` so the body parser never mistakes an id for an array index).
+Every change goes through `setPrice` (row locked, `job_fee_history` row,
+activity log). PropertyIQ sync: for each site, find its PIQ building (the saved
+`piq_building_id`, else a complete address match, which is then saved; admins
+can type the id), read its transactions for the last N months from a
+configurable endpoint (`{buildingId}`, `{from}`, `{to}`; paged), keep those
+whose supplier/account/description matches the gardening keywords, and work
+out $ per visit — the latest transaction (one transaction = one visit) or, in
+monthly mode, the latest month's total ÷ the jobs completed that month. The
+figure is stored in `piq_fee`; it becomes the price unless the price was set
+by hand (`fee_source = 'manual'`), which is kept. The sync is time-boxed and
+resumes least-recently-synced first. **Preview** shows the raw records PIQ
+returns for one site and what the sync would make of them, saving nothing —
+the way to check the endpoint and field mapping against a real PIQ account.
 
 ### Scope templates
 Admins keep one global library (≤20 items with standard photos) on

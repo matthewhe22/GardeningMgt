@@ -186,6 +186,9 @@ app.get('/cron/reminders', asyncHandler(async (req, res) => {
   await step('sweptOrphans', () => storage.sweepOrphans(q));
   // Copy new photo originals to the off-site backup bucket (time-boxed).
   await step('photoBackup', () => require('./photoBackup').backupPhotos(q, { maxMs: 20000 }));
+  // Refresh each site's price per visit from PropertyIQ (only when switched on
+  // in Settings; time-boxed, carries on where it stopped the next night).
+  await step('piqPrices', () => require('./piqCosts').cronSync());
   if (failed.length) {
     result.failed = failed;
     try {
@@ -300,6 +303,7 @@ app.use('/profile', requireLogin, require('./routes/profile'));
 // visits.js and invoices.js let them through to their own sites' reports,
 // approvals and invoice PDFs, and every other section is closed to them.
 app.use('/review', requireLogin, require('./routes/review'));
+app.use('/prices', requireLogin, require('./routes/prices'));
 app.use('/visits', requireLogin, require('./routes/visits'));
 app.use('/jobs', requireLogin, denyManager, require('./routes/jobs'));
 app.use('/tasks', requireLogin, denyManager, require('./routes/tasks'));

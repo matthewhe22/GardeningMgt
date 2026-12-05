@@ -283,7 +283,7 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
     assert.strictEqual(res.headers.location, `/review/${approvedId}?error=invoiced`);
     await admin.agent.post(`/invoices/${invoiceId}/status`).type('form').send({ status: 'void', _csrf: admin.csrf });
     res = await m1.agent.post(`/visits/${approvedId}/unapprove`).type('form').send({ _csrf: m1.csrf });
-    assert.strictEqual(res.headers.location, `/review/${approvedId}`);
+    assert.strictEqual(res.headers.location, `/review/${approvedId}?withdrawn=1`);
     assert.strictEqual((await q1('SELECT status FROM visits WHERE id = $1', [approvedId])).status, 'completed');
   });
 

@@ -14,7 +14,7 @@ const { checkCapture, reasonText, MAX_AGE_HOURS, normalizeMime, isHeic, HEIC_MES
 const { emailJobReport, baseUrlFrom } = require('../jobReport');
 const { optimizeRouteRoad } = require('../routeOptimizer');
 const { runInBackground } = require('../background');
-const { autoInvoiceAndEmail } = require('../invoicing');
+const { autoInvoiceAndEmail, voidInvoice } = require('../invoicing');
 const { sendMail } = require('../email');
 const propertyiq = require('../propertyiq');
 const { today, toDate } = require('../time');
@@ -33,6 +33,7 @@ function getVisit(id) {
   return q1(`
     SELECT v.*, p.name AS property_name, p.address, p.lat, p.lng, u.name AS gardener_name,
            ap.name AS approved_by_name,
+           (SELECT j.gardening_fee FROM jobs j WHERE j.id = COALESCE(v.job_id, (SELECT aj.id FROM jobs aj WHERE aj.property_id = v.property_id AND aj.active ORDER BY aj.id DESC LIMIT 1))) AS price_per_visit,
            -- the site's OC managers (any of them may approve)
            ARRAY(SELECT pm.user_id FROM property_managers pm WHERE pm.property_id = p.id ORDER BY pm.user_id) AS manager_ids,
            (SELECT string_agg(m.name, ', ' ORDER BY m.name) FROM property_managers pm
@@ -57,7 +58,7 @@ const MANAGER_ALLOWED = [
   ['GET', /^\/$/],
   ['GET', /^\/\d+\/?$/],
   ['GET', /^\/\d+\/report\/?$/],
-  ['POST', /^\/\d+\/(approve|unapprove)\/?$/],
+  ['POST', /^\/\d+\/(approve|unapprove|invoice)\/?$/],
 ];
 router.use((req, res, next) => {
   if (!isManager(req.user)) return next();
@@ -468,6 +469,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     canApprove: canApproveSite(req.user, visit.manager_ids),
     openItem: Number(req.query.item) || null,
     staff: isStaff(req.user), flash: req.query.error || null, warning: req.query.warning || null,
+    withdrawn: req.query.withdrawn === '1', invoicedNow: req.query.invoiced === '1',
     longRunning, photoMaxAgeHours: MAX_AGE_HOURS, photosByTask, tasksNoPhoto,
     photoDirect: storage.directUploads(),
   });
@@ -841,14 +843,17 @@ router.post('/:id/report/send-to-owners', requireRole('supervisor'), asyncHandle
     WHERE id = $1 AND (owners_report_sending_at IS NULL OR owners_report_sending_at < now() - interval '10 minutes')
     RETURNING id`, [visit.id]);
   if (!claimed) return res.redirect(`/visits/${visit.id}?error=piqbusy`);
+  let target;
   try {
-    return await sendOwnersReport(req, res, visit, property);
+    target = await sendOwnersReport(req, visit, property);
   } finally {
+    // Release the claim before answering, so a new tap straight after works.
     await q('UPDATE visits SET owners_report_sending_at = NULL WHERE id = $1', [visit.id]).catch(() => {});
   }
+  res.redirect(target);
 }));
 
-async function sendOwnersReport(req, res, visit, property) {
+async function sendOwnersReport(req, visit, property) {
   let emails;
   try {
     emails = await propertyiq.getOwnerEmailsForBuilding(property.piq_building_id);
@@ -856,9 +861,9 @@ async function sendOwnersReport(req, res, visit, property) {
     console.error(`[propertyiq] owner fetch for visit #${visit.id} failed:`, e.message);
     await logActivity(req.user.id, 'report.send_owners', 'visit', visit.id,
       `PropertyIQ lookup failed for visit #${visit.id} (see server logs)`).catch(() => {});
-    return res.redirect(`/visits/${visit.id}?error=piqerror`);
+    return `/visits/${visit.id}?error=piqerror`;
   }
-  if (!emails.length) return res.redirect(`/visits/${visit.id}?error=piqnoemails`);
+  if (!emails.length) return `/visits/${visit.id}?error=piqnoemails`;
 
   const data = await loadReportData(visit.id);
   const pdf = await renderReportPdf(data);
@@ -892,7 +897,7 @@ async function sendOwnersReport(req, res, visit, property) {
     ? `Sent job report for visit #${visit.id} to ${sent}/${emails.length} owner(s) via PropertyIQ (building #${property.piq_building_id})${failed ? `; ${failed} failed` : ''}`
     : `Failed to send job report for visit #${visit.id} to any of ${emails.length} owner(s) — SMTP not configured or send failed`);
 
-  res.redirect(`/visits/${visit.id}?error=${sent ? 'piqsent' : 'piqsendfailed'}`);
+  return `/visits/${visit.id}?error=${sent ? 'piqsent' : 'piqsendfailed'}`;
 }
 
 // Where to send the user back to after approving: OC managers work from
@@ -934,6 +939,21 @@ router.post('/:id/approve', requireRole('manager'), asyncHandler(async (req, res
   res.redirect(req.body.next === 'review' ? `/visits?status=completed&approved=${visit.id}` : `/visits/${visit.id}`);
 }));
 
+// Bill an approved job that has no invoice yet — e.g. it was approved before
+// its site had a price per visit. Same people as approval; runs the same
+// create-and-email step as approval, but waits for it.
+router.post('/:id/invoice', requireRole('manager'), asyncHandler(async (req, res) => {
+  const visit = await getVisit(req.params.id);
+  if (!visit || !canApproveSite(req.user, visit.manager_ids)) {
+    return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
+  }
+  if (visit.status !== 'approved') return res.redirect(reviewBack(req, visit, '?error=notapproved'));
+  const result = await autoInvoiceAndEmail(visit.id);
+  const status = result && result.status;
+  if (status === 'no_price') return res.redirect(reviewBack(req, visit, '?error=noprice'));
+  res.redirect(reviewBack(req, visit, status === 'created' || status === 'exists' ? '?invoiced=1' : '?error=invoicefailed'));
+}));
+
 // Staff re-send the job report email to all admins (e.g. after fixing email setup).
 router.post('/:id/report/email', requireRole('supervisor'), asyncHandler(async (req, res) => {
   const visit = await getVisit(req.params.id);
@@ -951,8 +971,12 @@ router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, r
   if (!visit || !canApproveSite(req.user, visit.manager_ids)) {
     return res.status(404).render('error', { title: 'Not found', message: 'Job not found.' });
   }
-  const live = await q1("SELECT id FROM invoices WHERE visit_id = $1 AND status <> 'void' LIMIT 1", [visit.id]);
-  if (live) return res.redirect(reviewBack(req, visit, '?error=invoiced'));
+  const live = await q1("SELECT id, status FROM invoices WHERE visit_id = $1 AND status <> 'void' LIMIT 1", [visit.id]);
+  // A sent or paid invoice must be voided by the office first; an unsent
+  // draft is simply voided along with the approval.
+  if (live && live.status !== 'draft') return res.redirect(reviewBack(req, visit, '?error=invoiced'));
+  if (visit.status !== 'approved') return res.redirect(reviewBack(req, visit));
+  if (live) await voidInvoice(live.id, { userId: req.user.id, reason: 'approval withdrawn before it was sent' });
   const row = await q1(`UPDATE visits SET status = 'completed', approved_at = NULL, approved_by = NULL
            WHERE id = $1 AND status = 'approved' RETURNING id`, [visit.id]);
   if (row) {
@@ -963,7 +987,7 @@ router.post('/:id/unapprove', requireRole('manager'), asyncHandler(async (req, r
           `Payment approval for job #${visit.id} at ${visit.property_name} was withdrawn for another look.`]);
     }
   }
-  res.redirect(reviewBack(req, visit));
+  res.redirect(reviewBack(req, visit, row ? '?withdrawn=1' : ''));
 }));
 
 // Scope standards: the reference photos for every item, for the gardener on site.

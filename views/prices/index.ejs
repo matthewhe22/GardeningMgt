@@ -1,0 +1,119 @@
+<%- include('../partials/header') %>
+<% const fmt = (v) => v == null ? '—' : '$' + Number(v).toFixed(2); %>
+<div class="page-head">
+  <h1>Prices per visit</h1>
+  <p class="page-sub">What each approved job is invoiced at, per site<%= admin ? '' : ' — for your sites' %>.
+    <% if (counts.unpriced) { %><strong><%= counts.unpriced %></strong> of <%= counts.total %> site(s) have no price yet, so their approved jobs aren't invoiced.<% } else if (counts.total) { %>Every site has a price.<% } %></p>
+</div>
+
+<% if (saved) { %><p class="alert alert-ok"><%= saved %> change(s) saved.</p><% } %>
+<% if (errorRows.length) { %><p class="alert alert-error">⚠ Not saved — not a valid amount: <%= errorRows.join(', ') %>. Use a number like 85 or 85.50.</p><% } %>
+<% if (flash === 'nopiq') { %><p class="alert alert-error">⚠ There's no PropertyIQ figure for that site yet — run the sync first.</p><% } %>
+<% if (flash === 'piqoff') { %><p class="alert alert-error">⚠ PropertyIQ isn't set up yet — add its details in Settings → PropertyIQ.</p><% } %>
+<% if (sync) { %>
+  <p class="alert alert-ok">PropertyIQ sync: <strong><%= sync.updated %></strong> price(s) updated,
+    <%= sync.suggested %> PIQ figure(s) noted next to a price set by hand, <%= sync.unchanged %> unchanged,
+    <%= sync.nodata %> site(s) with no gardening transactions, <%= sync.nobuilding %> without a PIQ building<%= sync.failed ? `, ${sync.failed} failed` : '' %>.
+    <% if (sync.remaining) { %><br><strong><%= sync.remaining %></strong> site(s) still to do — press “Sync from PropertyIQ” again to continue.<% } %></p>
+<% } %>
+
+<% if (admin) { %>
+<div class="card">
+  <h2>PropertyIQ</h2>
+  <% if (!piqConfigured) { %>
+    <p class="muted">Not set up yet. Add the PropertyIQ address and API keys in <a href="/admin/settings">Settings → PropertyIQ</a> to pick up each site's gardening cost from its PIQ transaction history.</p>
+  <% } else { %>
+    <p class="muted">Reads each site's PIQ transactions from the last <%= cost.months %> month(s) whose supplier, account or description mentions
+      “<%= cost.keywords.join('”, “') %>”, and works out a price per visit
+      <%= cost.mode === 'month' ? 'from the latest month: its gardening total ÷ the jobs completed that month' : 'from the latest gardening transaction (one transaction = one visit)' %>.
+      A price set by hand is kept; the PIQ figure is shown next to it. <%= cost.auto ? 'Runs automatically every night.' : 'Automatic nightly sync is off.' %>
+      Change these in <a href="/admin/settings#piq">Settings</a>.</p>
+    <div class="btn-row">
+      <form method="post" action="/prices/sync" class="inline" data-confirm="Sync prices from PropertyIQ now? Prices set by hand are kept."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+        <button class="btn btn-primary">⟳ Sync from PropertyIQ</button></form>
+      <form method="post" action="/prices/preview" class="filter-row"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+        <label>Preview one site
+          <select name="property_id">
+            <% sites.forEach(s => { %><option value="<%= s.property_id %>" <%= preview && preview.site && preview.site.property_id === s.property_id ? 'selected' : '' %>><%= s.name %></option><% }) %>
+          </select></label>
+        <button class="btn">Preview</button>
+      </form>
+    </div>
+  <% } %>
+  <% if (preview) { %>
+  <div class="piq-preview">
+    <% if (!preview.ok) { %>
+      <p class="alert alert-error">⚠ <%= preview.message %></p>
+    <% } else { %>
+      <p><strong><%= preview.site.name %></strong> — PIQ building <code><%= preview.buildingId %></code>, <%= preview.from %> to <%= preview.to %>.<br>
+        Asked PIQ for <code><%= preview.path %></code>: <strong><%= preview.recordCount %></strong> transaction(s),
+        <strong><%= preview.txns.length %></strong> of them gardening.<br>
+        Result: <strong><%= preview.result.price == null ? 'no price' : fmt(preview.result.price) + ' per visit' %></strong> — <%= preview.result.note %>. (Nothing was saved.)</p>
+      <% if (preview.txns.length) { %>
+      <table class="table"><tr class="thead-row"><th>Date</th><th>Amount</th><th>Details</th></tr>
+        <% preview.txns.forEach(t => { %><tr><td><%= t.date %></td><td><%= fmt(t.amount) %></td><td class="muted"><%= t.label %></td></tr><% }) %>
+      </table>
+      <% } %>
+      <% if (preview.sample.length) { %>
+      <details><summary class="muted">What PIQ sent (first <%= preview.sample.length %> record(s))</summary>
+        <% preview.sample.forEach(s => { %><pre class="piq-raw"><%= s %></pre><% }) %>
+      </details>
+      <% } %>
+    <% } %>
+  </div>
+  <% } %>
+</div>
+<% } %>
+
+<div class="card">
+  <form method="get" class="filter-row">
+    <label>Search <input type="text" name="search" value="<%= search %>" placeholder="Site or address"></label>
+    <label class="confirm-line"><input type="checkbox" name="missing" value="1" <%= missing ? 'checked' : '' %> data-autosubmit> Only sites without a price</label>
+    <button class="btn">Filter</button>
+  </form>
+
+  <% if (!sites.length) { %>
+    <p class="muted"><%= search || missing ? 'No sites match.' : (admin ? 'No sites have an active contract.' : 'No sites are assigned to you yet.') %></p>
+  <% } else { %>
+  <form method="post" action="/prices"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
+  <table class="table table--stack prices-table">
+    <tr class="thead-row"><th>Site</th><th>Price per visit</th><th>Where it's from</th><th>PropertyIQ</th></tr>
+    <% sites.forEach(s => { const unpriced = s.gardening_fee == null || Number(s.gardening_fee) <= 0; %>
+    <tr class="<%= unpriced ? 'row-warn' : '' %>">
+      <td class="stack-main"><strong><%= s.name %></strong><br><span class="muted"><%= s.address %></span></td>
+      <td data-label="Price per visit">
+        <label class="price-input">$ <input type="text" inputmode="decimal" name="price[j<%= s.job_id %>]"
+          value="<%= s.gardening_fee == null ? '' : Number(s.gardening_fee).toFixed(2) %>" placeholder="not set" aria-label="Price per visit for <%= s.name %>"></label>
+      </td>
+      <td data-label="Where it's from" class="muted">
+        <% if (unpriced) { %><span class="status status-open">no price</span>
+        <% } else if (s.fee_source === 'piq') { %>From PropertyIQ<%= s.fee_updated_at ? ', ' + fmtDateTime(s.fee_updated_at) : '' %>
+        <% } else { %>Set by <%= s.fee_updated_by_name || 'hand' %><%= s.fee_updated_at ? ', ' + fmtDateTime(s.fee_updated_at) : '' %><% } %>
+        <% if (s.history.length) { %>
+        <details><summary>History</summary>
+          <ul class="price-history">
+            <% s.history.forEach(h => { %><li><%= fmtDateTime(h.changed_at) %>: <%= fmt(h.old_fee) %> → <%= fmt(h.new_fee) %>
+              (<%= h.source === 'piq' ? 'PropertyIQ' : (h.user_name || 'by hand') %>)</li><% }) %>
+          </ul></details>
+        <% } %>
+      </td>
+      <td data-label="PropertyIQ">
+        <% if (s.piq_fee != null) { %>
+          <strong><%= fmt(s.piq_fee) %></strong>
+          <% if (Number(s.piq_fee) !== Number(s.gardening_fee)) { %>
+            <button class="link-btn" formaction="/prices/<%= s.job_id %>/use-piq" formnovalidate>Use this</button>
+          <% } %><br>
+        <% } %>
+        <% if (s.piq_fee_note) { %><span class="muted small"><%= s.piq_fee_note %><%= s.piq_fee_synced_at ? ' · ' + fmtDateTime(s.piq_fee_synced_at) : '' %></span><% } else if (s.piq_fee == null) { %><span class="muted">—</span><% } %>
+        <% if (admin) { %>
+          <label class="muted small">PIQ building ID <input type="text" name="building[p<%= s.property_id %>]" value="<%= s.piq_building_id || '' %>" placeholder="auto" class="input-sm"></label>
+        <% } %>
+      </td>
+    </tr>
+    <% }) %>
+  </table>
+  <div class="btn-row mobile-sticky-cta"><button class="btn btn-primary">Save prices</button></div>
+  </form>
+  <% } %>
+</div>
+<%- include('../partials/footer') %>

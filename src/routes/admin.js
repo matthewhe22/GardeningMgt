@@ -280,24 +280,40 @@ router.get('/users', requireRole(), asyncHandler(async (req, res) => {
     title: 'Users', users,
     error: req.query.error || null,
     created: req.query.created || null, updated: req.query.updated || null, reset: req.query.reset || null,
+    linkSent: req.query.linksent || null, invited: req.query.invited || null,
     unassigned: req.query.unassigned != null ? { visits: Number(req.query.unassigned) || 0, contracts: Number(req.query.contracts) || 0 } : null,
   });
 }));
 
 router.post('/users', requireRole(), asyncHandler(async (req, res) => {
   const { name, email, password, role, phone } = req.body;
-  if (!(name || '').trim() || !(email || '').trim() || !password || !ROLES.includes(role)) {
+  // Either the admin sets a password, or (the usual way for someone outside
+  // the business, e.g. an OC manager) the new user is emailed a link to
+  // choose their own and the admin never knows it.
+  const invite = req.body.send_invite === 'on' && !password;
+  if (!(name || '').trim() || !(email || '').trim() || (!password && !invite) || !ROLES.includes(role)) {
     return res.redirect('/admin/users?error=invalid');
   }
-  if (String(password).length < 8) return res.redirect('/admin/users?error=weak');
+  if (password && String(password).length < 8) return res.redirect('/admin/users?error=weak');
+  // An invited user starts with an unguessable random password nobody knows.
+  const initial = password || require('crypto').randomBytes(32).toString('base64url');
+  let user;
   try {
-    const { id } = await q1(`
-      INSERT INTO users (name, email, password_hash, role, phone) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [name.trim(), email.trim().toLowerCase(), await bcrypt.hash(password, 10), role, phone || null]);
-    await logActivity(req.user.id, 'user.create', 'user', id, `Created ${role} account for ${name.trim()}`);
+    user = await q1(`
+      INSERT INTO users (name, email, password_hash, role, phone) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, email`,
+      [name.trim(), email.trim().toLowerCase(), await bcrypt.hash(initial, 10), role, phone || null]);
+    await logActivity(req.user.id, 'user.create', 'user', user.id, `Created ${role} account for ${name.trim()}`);
   } catch (e) {
     if (e.code === '23505') return res.redirect('/admin/users?error=dupemail'); // unique_violation
     throw e; // anything else is a real error
+  }
+  if (invite) {
+    const { sendResetEmail } = require('../passwordReset');
+    const { baseUrlFrom } = require('../jobReport');
+    const r = await sendResetEmail(user, baseUrlFrom(req), { invite: true });
+    await logActivity(req.user.id, 'user.reset_link', 'user', user.id,
+      `${r.ok ? 'Emailed' : 'Could not email'} a welcome link to ${user.name}${r.ok ? '' : ` (${r.reason || 'email not set up'})`}`);
+    return res.redirect(`/admin/users?${r.ok ? 'invited=1' : 'created=1&error=linkfailed'}`);
   }
   res.redirect('/admin/users?created=1');
 }));
@@ -357,6 +373,21 @@ router.post('/users/:id/password', requireRole(), asyncHandler(async (req, res) 
   res.redirect('/admin/users?reset=1');
 }));
 
+// Admin emails a user a link to choose their own password — the way to
+// onboard someone (e.g. an external OC manager) without the admin ever
+// choosing or knowing their password. A week-long link for a user who has
+// never signed in, otherwise a normal one-hour reset link.
+router.post('/users/:id/send-reset', requireRole(), asyncHandler(async (req, res) => {
+  const target = await q1('SELECT id, name, email, last_login_at FROM users WHERE id = $1 AND active', [Number(req.params.id) || 0]);
+  if (!target) return res.redirect('/admin/users');
+  const { sendResetEmail } = require('../passwordReset');
+  const { baseUrlFrom } = require('../jobReport');
+  const r = await sendResetEmail(target, baseUrlFrom(req), { invite: !target.last_login_at });
+  await logActivity(req.user.id, 'user.reset_link', 'user', target.id,
+    `${r.ok ? 'Emailed' : 'Could not email'} a set-password link to ${target.name}${r.ok ? '' : ` (${r.reason || 'email not set up'})`}`);
+  res.redirect(`/admin/users?${r.ok ? 'linksent=1' : 'error=linkfailed'}`);
+}));
+
 // Admin chooses whether an admin user receives the emailed job report.
 router.post('/users/:id/reports', requireRole(), asyncHandler(async (req, res) => {
   const on = req.body.receive_job_reports === 'on';
@@ -414,12 +445,13 @@ const { upload: imageUpload } = require('../upload');
 const MASKED_SETTING_KEYS = new Set(['onedrive_client_secret', 'invoice_payment_details', 'smtp_password', 'piq_client_secret',
   'smtp2go_api_key', 'photo_backup_secret_access_key']);
 const ALL_SETTING_KEYS = [...ONEDRIVE_SETTING_KEYS, ...INVOICE_SETTING_KEYS, INVOICE_RECIPIENT_KEY, ...EMAIL_SETTING_KEYS,
-  ...PIQ_SETTING_KEYS, ...photoBackup.SETTING_KEYS];
+  ...PIQ_SETTING_KEYS, ...require('../piqCosts').SETTING_KEYS, ...photoBackup.SETTING_KEYS];
 
 // Every Settings render shows the photo-storage configuration (no secrets),
 // and the "Send invoices to" default until an admin saves another address.
 router.use('/settings', asyncHandler(async (req, res, next) => {
   res.locals.defaultInvoiceRecipient = DEFAULT_INVOICE_RECIPIENT;
+  res.locals.piqCostDefaults = require('../piqCosts').DEFAULTS;
   res.locals.storageInfo = storage.configReport();
   res.locals.businessTz = require('../time').TZ;
   const [cfg, counts] = await Promise.all([photoBackup.getConfig(),
