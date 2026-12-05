@@ -10,7 +10,9 @@
   <!-- Make it behave like an installed mobile app on iOS & Android -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- "default" (not black-translucent): the page starts below the status bar, so the
+       top bar can never end up underneath it (iOS 26 / page zoom miscompute the inset). -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="GardeningMgt">
   <meta name="format-detection" content="telephone=no">
   <% if (locals.brandFavicon) { %>
@@ -45,83 +47,101 @@
     me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>',
     users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 7"/><path d="M17.5 14.5a6.5 6.5 0 0 1 4 5.5"/></svg>',
     logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h8"/><path d="m16.5 8 4 4-4 4"/><path d="M20 12H9.5"/></svg>',
+    review: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="m9 13 2 2 4-4.5"/></svg>',
+    price: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="8" cy="8" r="1.5"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="M4.5 6h.01"/><path d="M4.5 12h.01"/><path d="M4.5 18h.01"/></svg>',
+    broom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16"/><path d="M4 12h16"/><path d="M4 17.5h16"/></svg>',
     more: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     repeat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.97 1.46V19.5a2 2 0 1 1-4 0v-.09a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.46-.97H4.5a2 2 0 1 1 0-4h.09a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.09a1.6 1.6 0 0 0 .97-1.46V4.5a2 2 0 1 1 4 0v.09a1.6 1.6 0 0 0 .97 1.46 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.09a1.6 1.6 0 0 0 1.46.97h.09a2 2 0 1 1 0 4h-.09a1.6 1.6 0 0 0-1.46.97Z"/></svg>'
   };
 %>
+<%
+  // One menu definition, grouped by how each role works, used by the desktop
+  // sidebar and the phone "More" sheet so the two can't drift apart.
+  const role = user.role;
+  const it = (href, icon, label) => ({ href, icon, label });
+  const alerts = it('/notifications', 'bell', 'Notifications');
+  let groups;
+  if (managerNav) {
+    // OC manager: approve their sites' job reports, keep the prices right.
+    groups = [
+      { label: 'Review', items: [it('/review', 'review', 'Job reports'), alerts] },
+      { label: 'Billing', items: [it('/prices', 'price', 'Prices per visit')] },
+    ];
+  } else if (!staffNav) {
+    // Gardener: today first, then what they do on site, then their sites.
+    groups = [
+      { label: 'My day', items: [it('/', 'home', 'Today'), it('/visits', 'jobs', 'My visits'), it('/routes', 'routes', 'Routes'), alerts] },
+      { label: 'On site', items: [it('/tasks', 'tasks', 'Tasks'), it('/issues', 'issues', 'Issues'), it('/photos', 'photos', 'Photos')] },
+      { label: 'Sites', items: [it('/jobs', 'repeat', 'My sites')] },
+    ];
+  } else {
+    groups = [
+      { label: 'Overview', items: [it('/', 'home', 'Dashboard'), alerts] },
+      { label: 'Field work', items: [it('/visits', 'jobs', 'Visits'), it('/routes', 'routes', 'Routes'), it('/tasks', 'tasks', 'Tasks'), it('/issues', 'issues', 'Issues'), it('/photos', 'photos', 'Photos')] },
+      { label: role === 'admin' ? 'Approvals & billing' : 'Billing', items: [
+        ...(role === 'admin' ? [it('/review', 'review', 'Job reports')] : []),
+        it('/invoices', 'invoices', 'Invoices'),
+        ...(role === 'admin' ? [it('/prices', 'price', 'Prices per visit')] : []),
+        it('/reports', 'reports', 'Reports')] },
+      { label: 'Sites & setup', items: [it('/jobs', 'repeat', 'Site contracts'), it('/admin/properties', 'properties', 'Properties'), it('/admin/scopes', 'list', 'Scope standards'), it('/admin/reminders', 'reminders', 'Reminders')] },
+      { label: 'Admin', items: [
+        ...(role === 'admin' ? [it('/admin/users', 'users', 'Users'), it('/admin/settings', 'gear', 'Settings')] : []),
+        it('/admin/activity', 'activity', 'Activity'),
+        ...(role === 'admin' ? [it('/admin/cleanup', 'broom', 'Clean up old jobs')] : [])] },
+    ];
+  }
+  // Phone tab bar: the 3 things each role does most, Alerts, and More.
+  const tabs = managerNav ? [it('/review', 'review', 'Reports'), it('/prices', 'price', 'Prices')]
+    : !staffNav ? [it('/', 'home', 'Today'), it('/visits', 'jobs', 'Visits'), it('/routes', 'routes', 'Routes')]
+    : role === 'admin' ? [it('/', 'home', 'Home'), it('/visits', 'jobs', 'Visits'), it('/review', 'review', 'Approve')]
+    : [it('/', 'home', 'Home'), it('/visits', 'jobs', 'Visits'), it('/issues', 'issues', 'Issues')];
+  const inTabs = new Set([...tabs.map((t) => t.href), '/notifications']);
+  const badge = (href) => (href === '/notifications' && unreadCount > 0 ? `<span class="badge">${unreadCount}</span>` : '');
+  const navItem = (i) => `<a href="${i.href}" class="nav-item${active(i.href)}"${active(i.href) ? ' aria-current="page"' : ''}>${icons[i.icon]} ${i.label}${badge(i.href)}</a>`;
+  const initial = user.name.trim().charAt(0).toUpperCase();
+  const csrfField = locals.csrfToken ? `<input type="hidden" name="_csrf" value="${csrfToken}">` : '';
+%>
 <aside class="sidebar">
   <a class="sidebar-brand" href="/"><span class="brand-mark<%= locals.brandLogo ? ' has-logo' : '' %>"><%- include('./brandmark') %></span> GardeningMgt</a>
   <nav class="sidebar-nav" aria-label="Main navigation">
-    <div class="nav-label">Workspace</div>
-    <% if (managerNav) { %>
-    <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
-    <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
-    <% } else { %>
-    <a href="/" class="nav-item<%= active('/') %>"><%- icons.home %> Dashboard</a>
-    <a href="/visits" class="nav-item<%= active('/visits') %>"><%- icons.jobs %> Visits</a>
-    <a href="/jobs" class="nav-item<%= active('/jobs') %>"><%- icons.repeat %> Sites</a>
-    <a href="/tasks" class="nav-item<%= active('/tasks') %>"><%- icons.tasks %> Tasks</a>
-    <a href="/issues" class="nav-item<%= active('/issues') %>"><%- icons.issues %> Issues</a>
-    <a href="/photos" class="nav-item<%= active('/photos') %>"><%- icons.photos %> Photos</a>
-    <a href="/routes" class="nav-item<%= active('/routes') %>"><%- icons.routes %> Routes</a>
-    <% } %>
-    <a href="/notifications" class="nav-item<%= active('/notifications') %>"><%- icons.bell %> Notifications<% if (unreadCount > 0) { %><span class="badge"><%= unreadCount %></span><% } %></a>
-    <% if (staffNav) { %>
-      <div class="nav-label">Management</div>
-      <a href="/invoices" class="nav-item<%= active('/invoices') %>"><%- icons.invoices %> Invoices</a>
-      <a href="/reports" class="nav-item<%= active('/reports') %>"><%- icons.reports %> Reports</a>
-      <a href="/admin/reminders" class="nav-item<%= active('/admin/reminders') %>"><%- icons.reminders %> Reminders</a>
-      <a href="/admin/properties" class="nav-item<%= active('/admin/properties') %>"><%- icons.properties %> Properties</a>
-      <a href="/admin/scopes" class="nav-item<%= active('/admin/scopes') %>"><%- icons.tasks %> Scope standards</a>
-      <a href="/admin/activity" class="nav-item<%= active('/admin/activity') %>"><%- icons.activity %> Activity</a>
-    <% } %>
-    <% if (user.role === 'admin') { %>
-      <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
-      <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
-      <a href="/admin/users" class="nav-item<%= active('/admin/users') %>"><%- icons.users %> Users</a>
-      <a href="/admin/settings" class="nav-item<%= active('/admin/settings') %>"><%- icons.gear %> Settings</a>
-      <a href="/admin/cleanup" class="nav-item<%= active('/admin/cleanup') %>"><%- icons.tasks %> Clean up old jobs</a>
-    <% } %>
+    <% groups.forEach(g => { if (!g.items.length) return; %>
+    <div class="nav-label"><%= g.label %></div>
+    <% g.items.forEach(i => { %><%- navItem(i) %><% }) %>
+    <% }) %>
   </nav>
   <div class="sidebar-foot">
-    <a href="/profile" class="sidebar-me" title="My profile">
-      <span class="avatar" aria-hidden="true"><%= user.name.trim().charAt(0).toUpperCase() %></span>
+    <a href="/profile" class="sidebar-me<%= active('/profile') %>" title="My profile">
+      <span class="avatar" aria-hidden="true"><%= initial %></span>
       <span class="sidebar-user">
         <span class="name"><%= user.name %></span>
-        <span class="role"><%= user.role %></span>
+        <span class="role"><%= role %></span>
       </span>
     </a>
-    <form method="post" action="/logout" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %><button class="signout-btn" title="Sign out · <%= user.name %>" aria-label="Sign out"><%- icons.logout %></button></form>
+    <form method="post" action="/logout" class="inline"><%- csrfField %><button class="signout-btn" title="Sign out · <%= user.name %>" aria-label="Sign out"><%- icons.logout %></button></form>
   </div>
 </aside>
 
 <header class="topbar">
-  <a class="topbar-brand" href="/"><span class="brand-mark<%= locals.brandLogo ? ' has-logo' : '' %>"><%- include('./brandmark') %></span> GardeningMgt</a>
-  <label for="nav-toggle" class="topbar-action" role="button" tabindex="0" aria-controls="more-sheet" aria-expanded="false" aria-label="More menu"><%- icons.more %></label>
+  <a class="topbar-brand" href="<%= managerNav ? '/review' : '/' %>"><span class="brand-mark<%= locals.brandLogo ? ' has-logo' : '' %>"><%- include('./brandmark') %></span> GardeningMgt</a>
+  <a class="topbar-me" href="/profile" aria-label="My profile (<%= user.name %>)"><span class="avatar" aria-hidden="true"><%= initial %></span></a>
 </header>
 
-<%
-  const tab = (href, icon, label) => `
-    <a href="${href}" class="tab${active(href)}"${active(href) ? ' aria-current="page"' : ''}>
-      <span class="tab-ico">${icon}</span><span class="tab-label">${label}</span></a>`;
-%>
 <nav class="tabbar" aria-label="Quick navigation">
   <div class="tabbar-inner">
-    <% if (managerNav) { %>
-    <%- tab('/review', icons.tasks, 'Reports') %>
-    <%- tab('/prices', icons.invoices, 'Prices') %>
-    <% } else { %>
-    <%- tab('/', icons.home, 'Home') %>
-    <%- tab('/visits', icons.jobs, 'Visits') %>
-    <%- tab('/routes', icons.routes, 'Routes') %>
-    <% } %>
+    <% tabs.forEach(t => { %>
+    <a href="<%= t.href %>" class="tab<%= active(t.href) %>"<%- active(t.href) ? ' aria-current="page"' : '' %>>
+      <span class="tab-ico"><%- icons[t.icon] %></span><span class="tab-label"><%= t.label %></span></a>
+    <% }) %>
     <a href="/notifications" class="tab<%= active('/notifications') %>"<%- active('/notifications') ? ' aria-current="page"' : '' %>>
       <span class="tab-ico"><%- icons.bell %><% if (unreadCount > 0) { %><span class="badge" aria-hidden="true"><%= unreadCount > 9 ? '9+' : unreadCount %></span><% } %></span>
       <span class="tab-label">Alerts</span>
       <% if (unreadCount > 0) { %><span class="sr-only"><%= unreadCount %> unread</span><% } %>
     </a>
-    <%- tab('/profile', icons.me, 'Me') %>
+    <label for="nav-toggle" class="tab tab-more" role="button" tabindex="0" aria-controls="more-sheet" aria-expanded="false">
+      <span class="tab-ico"><%- icons.menu %></span><span class="tab-label">More</span></label>
   </div>
 </nav>
 
@@ -129,31 +149,15 @@
 <label for="nav-toggle" class="sheet-backdrop" aria-hidden="true"></label>
 <div class="sheet" id="more-sheet" role="dialog" aria-modal="true" aria-label="More options">
   <div class="sheet-handle"></div>
-  <% if (managerNav) { %>
-  <a href="/review" class="nav-item<%= active('/review') %>"><%- icons.tasks %> Job reports</a>
-  <a href="/prices" class="nav-item<%= active('/prices') %>"><%- icons.invoices %> Prices</a>
-  <% } else { %>
-  <a href="/issues" class="nav-item<%= active('/issues') %>"><%- icons.issues %> Issues</a>
-  <a href="/jobs" class="nav-item<%= active('/jobs') %>"><%- icons.repeat %> Sites</a>
-  <a href="/tasks" class="nav-item<%= active('/tasks') %>"><%- icons.tasks %> Tasks</a>
-  <a href="/photos" class="nav-item<%= active('/photos') %>"><%- icons.photos %> Photos</a>
-  <% } %>
-  <% if (staffNav) { %>
-    <div class="nav-label">Management</div>
-    <a href="/invoices" class="nav-item<%= active('/invoices') %>"><%- icons.invoices %> Invoices</a>
-    <a href="/reports" class="nav-item<%= active('/reports') %>"><%- icons.reports %> Reports</a>
-    <a href="/admin/reminders" class="nav-item<%= active('/admin/reminders') %>"><%- icons.reminders %> Reminders</a>
-    <a href="/admin/properties" class="nav-item<%= active('/admin/properties') %>"><%- icons.properties %> Properties</a>
-    <a href="/admin/scopes" class="nav-item<%= active('/admin/scopes') %>"><%- icons.tasks %> Scope standards</a>
-    <a href="/admin/activity" class="nav-item<%= active('/admin/activity') %>"><%- icons.activity %> Activity</a>
-  <% } %>
-  <% if (user.role === 'admin') { %>
-    <a href="/admin/users" class="nav-item<%= active('/admin/users') %>"><%- icons.users %> Users</a>
-    <a href="/admin/settings" class="nav-item<%= active('/admin/settings') %>"><%- icons.gear %> Settings</a>
-      <a href="/admin/cleanup" class="nav-item<%= active('/admin/cleanup') %>"><%- icons.tasks %> Clean up old jobs</a>
-  <% } %>
-  <div class="nav-label">Signed in as <%= user.name %></div>
-  <form method="post" action="/logout" class="sheet-signout"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %><button class="nav-item"><%- icons.logout %> Sign out</button></form>
+  <a href="/profile" class="sheet-me<%= active('/profile') %>">
+    <span class="avatar" aria-hidden="true"><%= initial %></span>
+    <span class="sidebar-user"><span class="name"><%= user.name %></span><span class="role"><%= role %> · my profile</span></span>
+  </a>
+  <% groups.forEach(g => { const rest = g.items.filter(i => !inTabs.has(i.href)); if (!rest.length) return; %>
+  <div class="nav-label"><%= g.label %></div>
+  <div class="sheet-grid"><% rest.forEach(i => { %><%- navItem(i) %><% }) %></div>
+  <% }) %>
+  <form method="post" action="/logout" class="sheet-signout"><%- csrfField %><button class="nav-item"><%- icons.logout %> Sign out</button></form>
 </div>
 <% } %>
 <main class="container">

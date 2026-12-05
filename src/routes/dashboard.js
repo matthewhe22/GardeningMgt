@@ -15,7 +15,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
   // These four are independent — run them concurrently rather than waiting
   // for each round-trip in turn.
-  const [todayVisits, overdueVisits, myTasks, openIssues] = await Promise.all([
+  const [todayVisits, overdueVisits, myTasks, openIssues, overdueCount] = await Promise.all([
     q(`
     SELECT v.*, p.name AS property_name, p.address, u.name AS gardener_name
     FROM visits v
@@ -57,9 +57,13 @@ router.get('/', asyncHandler(async (req, res) => {
     ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END
     LIMIT 10`,
       staff ? [] : [me.id]),
+    // The real number of overdue visits (the list above shows only the oldest few).
+    q(`SELECT COUNT(*)::int AS n FROM visits v
+       WHERE v.scheduled_date < $1 AND v.status = 'scheduled' ${staff ? '' : 'AND v.gardener_id = $2'}`,
+      staff ? [today] : [today, me.id]).then((r) => r[0].n),
   ]);
 
-  res.render('dashboard', { title: 'Dashboard', today, todayVisits, overdueVisits, myTasks, openIssues, staff });
+  res.render('dashboard', { title: staff ? 'Dashboard' : 'Today', today, todayVisits, overdueVisits, overdueCount, myTasks, openIssues, staff });
 }));
 
 module.exports = router;

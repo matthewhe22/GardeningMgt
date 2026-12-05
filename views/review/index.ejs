@@ -5,7 +5,7 @@
 
 <div class="card">
   <div class="card-head">
-    <h2>Awaiting your approval <span class="badge"><%= awaiting.length %></span></h2>
+    <h2>Awaiting your approval<% if (awaiting.length) { %> <span class="badge"><%= awaiting.length %></span><% } %></h2>
   </div>
   <% if (!awaiting.length) { %>
     <p class="muted">Nothing to review right now.</p>
@@ -39,7 +39,7 @@
       </span>
       <span class="job-row-meta">
         <% if (j.invoice_number) { %><span class="status status-<%= j.invoice_status %>"><%= j.invoice_number %> · <%= j.invoice_status %></span>
-        <% } else if (j.price_per_visit == null || Number(j.price_per_visit) <= 0) { %><span class="status status-open">not invoiced — no price</span>
+        <% } else if (j.price_per_visit == null || Number(j.price_per_visit) <= 0) { %><span class="status status-open status--sentence">Not invoiced — no price</span>
         <% } else { %><span class="status status-approved">invoice pending</span><% } %>
       </span>
     </a>
@@ -59,7 +59,7 @@
     <tr>
       <td class="stack-main"><strong><%= s.name %></strong></td>
       <td class="muted" data-label="Address"><%= s.address %></td>
-      <td data-label="Price per visit"><% if (s.price != null && Number(s.price) > 0) { %>$<%= Number(s.price).toFixed(2) %><% } else { %><a href="/prices" class="status status-open">no price — set one</a><% } %></td>
+      <td data-label="Price per visit"><% if (s.price != null && Number(s.price) > 0) { %>$<%= Number(s.price).toFixed(2) %><% } else { %><a href="/prices" class="status status-open status--sentence">No price — set one</a><% } %></td>
       <td data-label="Awaiting approval"><%= s.awaiting %></td>
     </tr>
     <% }) %>

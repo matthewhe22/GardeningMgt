@@ -1023,3 +1023,21 @@ onWindow('resize', () => { if (!navigator.onLine) showNet(); });
   function close() { if (banner) banner.remove(); banner = null; }
 })();
 })();
+
+// Phone "More" sheet: keep aria-expanded in step, open it from the keyboard,
+// and close it with Escape.
+(function () {
+  const toggle = document.getElementById('nav-toggle');
+  if (!toggle) return;
+  const openers = document.querySelectorAll('label[for="nav-toggle"][role="button"]');
+  const sync = () => openers.forEach((l) => l.setAttribute('aria-expanded', String(toggle.checked)));
+  toggle.addEventListener('change', sync);
+  openers.forEach((l) => l.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle.checked = !toggle.checked; sync(); }
+  }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && toggle.checked) { toggle.checked = false; sync(); }
+  });
+  // Coming back with the Back button can restore the sheet open: close it.
+  window.addEventListener('pageshow', () => { toggle.checked = false; sync(); });
+})();
