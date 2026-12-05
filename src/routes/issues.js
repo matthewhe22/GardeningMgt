@@ -10,6 +10,22 @@ const { pageParam, paginate } = require('../pagination');
 
 const router = express.Router();
 
+/**
+ * In-app notification about an issue for each of `userIds` (never the person
+ * who did it). Best-effort: a failure here must not lose the issue itself.
+ */
+async function notifyIssue(issueId, userIds, actorId, message) {
+  const ids = [...new Set(userIds.map(Number).filter((id) => id && id !== actorId))];
+  if (!ids.length) return;
+  try {
+    await q(`INSERT INTO notifications (user_id, issue_id, type, message)
+      SELECT u.id, $1, 'issue', $2 FROM users u WHERE u.id = ANY($3::int[]) AND u.active`, [issueId, message, ids]);
+  } catch (e) {
+    console.error('issue notification failed:', e.message);
+  }
+}
+const officeIds = async () => (await q("SELECT id FROM users WHERE active AND role IN ('admin', 'supervisor')")).map((u) => u.id);
+
 // Staff see every issue; a gardener only sees issues on their own work.
 router.get('/', asyncHandler(async (req, res) => {
   const staff = isStaff(req.user);
@@ -86,6 +102,13 @@ router.post('/', upload.array('photos', 10), asyncHandler(async (req, res) => {
   }
   await logActivity(req.user.id, 'issue.create', 'issue', id,
     `Reported issue "${title.trim()}"${(req.files || []).length ? ` with ${req.files.length} photo(s)` : ''}`);
+  // The office hears about it straight away (and whoever it was assigned to),
+  // instead of only finding it by opening Issues.
+  const pri = ['low', 'medium', 'high', 'urgent'].includes(priority) ? priority : 'medium';
+  const site = propertyId ? (await q1('SELECT name FROM properties WHERE id = $1', [propertyId]) || {}).name : null;
+  await notifyIssue(id, [...await officeIds(), assigned_to], req.user.id,
+    `${pri === 'urgent' || pri === 'high' ? `${pri[0].toUpperCase()}${pri.slice(1)} issue` : 'New issue'}` +
+    `${site ? ` at ${site}` : ''}: "${title.trim()}" — reported by ${req.user.name}.`);
   res.redirect(`/issues/${id}${badPhoto ? '?error=badphoto' : ''}`);
 }));
 
@@ -133,6 +156,14 @@ router.post('/:id/update', requireRole('supervisor'), asyncHandler(async (req, r
     [status, priority, assigned_to || null, issue.id]);
   await logActivity(req.user.id, 'issue.update', 'issue', issue.id,
     `Issue #${issue.id}: status ${issue.status} -> ${status}, priority ${priority}`);
+  const newAssignee = Number(assigned_to) || null;
+  if (newAssignee && newAssignee !== issue.assigned_to) {
+    await notifyIssue(issue.id, [newAssignee], req.user.id, `Issue "${issue.title}" was assigned to you.`);
+  }
+  const closing = ['resolved', 'closed'].includes(status) && !['resolved', 'closed'].includes(issue.status);
+  if (closing) {
+    await notifyIssue(issue.id, [issue.reported_by], req.user.id, `The issue you reported, "${issue.title}", is ${status}.`);
+  }
   res.redirect(`/issues/${issue.id}`);
 }));
 

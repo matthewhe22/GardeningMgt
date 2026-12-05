@@ -470,4 +470,41 @@ test('prices per visit, invoicing fixes, passwords, scope dedupe', { skip: !TEST
     assert.match(html, /job-row is-finished" href="\/visits\/\d+">\s*<span class="route-no is-done"/);
     assert.match(html, /1 of 3 done/);
   });
+
+  await t.test('a new contract takes over a one-off visit already booked that day, not a second visit', async () => {
+    const { today } = require('../../src/time');
+    const p = await q1('INSERT INTO properties (name, address) VALUES ($1, $2) RETURNING id', [`One-off ${run}`, '2 One St, Sydney NSW 2000']);
+    const oneOff = await q1(`INSERT INTO visits (property_id, scheduled_date, status) VALUES ($1, $2, 'scheduled') RETURNING id`, [p.id, today()]);
+    const r = await admin.agent.post('/jobs').type('form')
+      .send({ property_id: p.id, frequency: 'weekly', contract_years: 1, start_date: today(), _csrf: admin.csrf });
+    assert.strictEqual(r.headers.location, '/jobs');
+    const job = await q1('SELECT id FROM jobs WHERE property_id = $1 AND active', [p.id]);
+    const sameDay = await q('SELECT id, job_id FROM visits WHERE property_id = $1 AND scheduled_date = $2', [p.id, today()]);
+    assert.deepStrictEqual(sameDay.map((v) => [v.id, v.job_id]), [[oneOff.id, job.id]]);
+    const booked = await q1('SELECT COUNT(*)::int AS n FROM visits WHERE job_id = $1', [job.id]);
+    assert.ok(booked.n > 1, 'the rest of the schedule is booked as usual');
+  });
+
+  await t.test('reporting, assigning and resolving an issue notifies the right people', async () => {
+    const gId = await ensureUser(`pr-gi-${run}@pr-test.dev`, 'Pr Issue Gardener', 'gardener');
+    const g = await login(`pr-gi-${run}@pr-test.dev`);
+    const s = await site('Issue Site', 100);
+    const v = await q1(`INSERT INTO visits (job_id, property_id, gardener_id, scheduled_date) VALUES ($1, $2, $3, CURRENT_DATE) RETURNING id`, [s.jobId, s.id, gId]);
+    let r = await g.agent.post(`/issues?_csrf=${g.csrf}`).field('_csrf', g.csrf)
+      .field('title', 'Burst pipe').field('priority', 'urgent').field('visit_id', String(v.id));
+    const issueId = Number((r.headers.location || '').match(/\/issues\/(\d+)/)[1]);
+    const notes = await q(`SELECT u.role, n.message FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.issue_id = $1`, [issueId]);
+    assert.ok(notes.some((n) => n.role === 'admin') && notes.some((n) => n.role === 'supervisor'), 'office notified');
+    assert.ok(notes.every((n) => n.role !== 'gardener'), 'not the reporter');
+    assert.match(notes[0].message, /^Urgent issue at Issue Site \d+: "Burst pipe" — reported by Pr Issue Gardener\.$/);
+    const mine = await q1(`SELECT n.id FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.issue_id = $1 AND u.email = $2`, [issueId, adminEmail]);
+    r = await admin.agent.get(`/notifications/${mine.id}/open`);
+    assert.strictEqual(r.headers.location, `/issues/${issueId}`);
+    assert.match((await admin.agent.get('/notifications')).text, /View issue/);
+    r = await admin.agent.post(`/issues/${issueId}/update`).type('form')
+      .send({ status: 'resolved', priority: 'urgent', assigned_to: m1Id, _csrf: admin.csrf });
+    const after = await q(`SELECT user_id, message FROM notifications WHERE issue_id = $1 AND user_id IN ($2, $3) ORDER BY id`, [issueId, m1Id, gId]);
+    assert.deepStrictEqual(after.map((n) => n.user_id), [m1Id, gId]);
+    assert.match(after[1].message, /"Burst pipe", is resolved/);
+  });
 });

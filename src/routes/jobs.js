@@ -108,6 +108,7 @@ router.post('/', requireRole('supervisor'), asyncHandler(async (req, res) => {
                 CASE WHEN $8::numeric IS NULL THEN NULL ELSE $9::int END) RETURNING *`,
         [Number(property_id), gardener, frequency, years, start_date, endDate, time_window || null, fee, req.user.id]);
       for (const d of dates) {
+        if (await adoptOneOffTx(tx, job.id, job.property_id, d)) continue;
         await tx.q(`
           INSERT INTO visits (job_id, property_id, gardener_id, scheduled_date, time_window, created_by)
           VALUES ($1, $2, $3, $4, $5, $6)
@@ -201,7 +202,7 @@ async function rebuildScheduleTx(tx, jobId) {
   // Untouched future visits are replaced. Anything with work or records
   // attached — photos, comments, invoices, follow-up tasks, issues — is kept.
   const untouched = `SELECT v.id FROM visits v WHERE v.job_id = $1 AND v.status = 'scheduled' AND v.scheduled_date >= $2
-    AND v.started_at IS NULL
+    AND v.started_at IS NULL AND v.notes IS NULL
     AND NOT EXISTS (SELECT 1 FROM photos ph WHERE ph.visit_id = v.id)
     AND NOT EXISTS (SELECT 1 FROM visit_comments c WHERE c.visit_id = v.id)
     AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.visit_id = v.id)
@@ -215,12 +216,30 @@ async function rebuildScheduleTx(tx, jobId) {
   return topUpScheduleTx(tx, job, fromDay);
 }
 
+/**
+ * A one-off visit already booked at the site on a contract day becomes that
+ * day's contract visit (and so gets the checklist), instead of a second visit
+ * being booked for the same site and day — two jobs for the gardener, and
+ * two invoices. Returns the visit adopted, if any.
+ */
+function adoptOneOffTx(tx, jobId, propertyId, day) {
+  return tx.q1(`
+    UPDATE visits SET job_id = $1 WHERE id = (
+      SELECT v.id FROM visits v
+      WHERE v.property_id = $2 AND v.scheduled_date = $3 AND v.job_id IS NULL
+        AND v.status IN ('scheduled', 'in_progress')
+        AND NOT EXISTS (SELECT 1 FROM visits o WHERE o.job_id = $1 AND o.scheduled_date = $3)
+      ORDER BY v.id LIMIT 1 FOR UPDATE)
+    RETURNING id`, [jobId, propertyId, day]);
+}
+
 /** Book the contract's next PREGENERATE occurrences from `fromDay` that aren't booked yet. */
 async function topUpScheduleTx(tx, job, fromDay) {
   const dates = occurrencesBetween(job.start_date, job.frequency, job.end_date)
     .filter((d) => d >= fromDay).slice(0, PREGENERATE);
   let n = 0;
   for (const d of dates) {
+    if (await adoptOneOffTx(tx, job.id, job.property_id, d)) { n++; continue; }
     const r = await tx.q1(`
       INSERT INTO visits (job_id, property_id, gardener_id, scheduled_date, time_window, created_by)
       VALUES ($1, $2, $3, $4, $5, $6)

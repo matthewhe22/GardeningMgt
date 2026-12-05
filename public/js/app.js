@@ -627,7 +627,12 @@ async function uploadLivePhotos(form) {
   }
   if (!failed.length) {
     say(total === 1 ? 'Photo uploaded.' : `${total} photos uploaded.`);
-    inputs.forEach((inp) => { inp.value = ''; });
+    // Clear what went up, but keep a photo taken while these were uploading.
+    inputs.forEach((inp) => {
+      const later = [...(inp.files || [])].filter((f) => !files.includes(f));
+      if (!later.length) { inp.value = ''; return; }
+      try { const dt = new DataTransfer(); later.forEach((f) => dt.items.add(f)); inp.files = dt.files; } catch (_) { /* leave it */ }
+    });
     return true;
   }
   try {
@@ -675,9 +680,24 @@ function softUpdate(html, selectors) {
     if (!cur || !next) return false;
     pairs.push([cur, next]);
   }
+  const resend = [];
   for (const [cur, next] of pairs) {
     const node = document.importNode(next, true);
     if (cur.tagName === 'DETAILS') node.open = cur.open;
+    // A photo taken while the save was on its way: move it to the new form
+    // and send it, rather than dropping it with the old one.
+    const oldInputs = [...cur.querySelectorAll('input[type=file]')];
+    const newInputs = [...node.querySelectorAll('input[type=file]')];
+    oldInputs.forEach((inp, i) => {
+      const target = newInputs[i];
+      if (!target || !inp.files || !inp.files.length) return;
+      try {
+        const dt = new DataTransfer();
+        [...inp.files].forEach((f) => dt.items.add(f));
+        target.files = dt.files;
+        if (target.form && !resend.includes(target.form)) resend.push(target.form);
+      } catch (_) { /* old browser: the photo has to be taken again */ }
+    });
     // Keep a ticked "All work and photos are done" box ticked.
     const ticked = cur.querySelector('input[name="confirm_photos"]');
     const tick = node.querySelector('input[name="confirm_photos"]');
@@ -686,11 +706,28 @@ function softUpdate(html, selectors) {
     enhance(node);
   }
   fitCtaSpacer();
+  resend.forEach((f) => {
+    f.dataset.gmgtViaPhoto = '1';
+    if (f.requestSubmit) f.requestSubmit(); else f.submit();
+  });
   return true;
+}
+// What a gardener has entered on a checklist item.
+function scopeState(form) {
+  const box = form.querySelector('input[name="done"]');
+  const note = form.querySelector('textarea[name="comment"]');
+  return { done: !!(box && box.checked), comment: note ? note.value : '' };
 }
 // The parts of a job page a save can change, besides the saved item itself.
 const JOB_PAGE_PARTS = ['.timer-card', '#scope > h2', '#scope > .progress'];
 function present(sel) { return !!document.querySelector(sel); }
+// The shared parts (action bar, checklist count) are left to whichever save
+// finishes last, so an earlier page doesn't overwrite a later count.
+function sharedParts(form) {
+  const othersBusy = [...document.querySelectorAll('form[data-photo-endpoint]')]
+    .some((f) => f !== form && f.dataset.gmgtSubmitting === '1');
+  return othersBusy ? [] : JOB_PAGE_PARTS.filter(present);
+}
 
 // After a checklist item is saved, the server redirects to ?item=<next> (the
 // next unfinished item) or ?item=complete. Swap the saved item and open the
@@ -700,10 +737,24 @@ function applyScopeSave(html, form, target) {
   const item = form.closest('details.scope-item');
   if (!item) return false;
   const wasOpen = item.open;
-  const parts = ['#' + item.id].concat(JOB_PAGE_PARTS.filter(present));
+  // Ticked Done or typed while this save was on its way? Keep it and save it.
+  const sent = form.__gmgtSent;
+  const live = scopeState(form);
+  const changed = sent && (sent.done !== live.done || sent.comment !== live.comment);
+  const parts = ['#' + item.id].concat(sharedParts(form));
   if (!softUpdate(html, parts)) return false;
   const viaPhoto = form.dataset.gmgtViaPhoto === '1';
   const saved = document.getElementById(item.id);
+  const again = saved && saved.querySelector('form[data-scope-form]');
+  if (changed && again) {
+    const box = again.querySelector('input[name="done"]');
+    const note = again.querySelector('textarea[name="comment"]');
+    if (box) box.checked = live.done;
+    if (note) note.value = live.comment;
+    if (again.dataset.gmgtSubmitting !== '1') { if (again.requestSubmit) again.requestSubmit(); else again.submit(); }
+    saved.open = true;
+    return true;
+  }
   const nextId = target.searchParams.get('item');
   if (viaPhoto || !nextId) { if (saved) saved.open = wasOpen; return true; }
   let el = null;
@@ -726,7 +777,7 @@ function refreshAfterPhotos(form) {
   if (!own) return Promise.resolve(false);
   return fetch(location.pathname + location.search, { credentials: 'same-origin', cache: 'no-store' })
     .then((res) => (res.ok && !res.redirected ? res.text() : null))
-    .then((html) => !!html && softUpdate(html, [own].concat(JOB_PAGE_PARTS.filter(present))))
+    .then((html) => !!html && softUpdate(html, [own].concat(sharedParts(form))))
     .catch(() => false);
 }
 
@@ -845,6 +896,7 @@ onEach('form', (form) => {
           clearDraft(form);
           return refreshAfterPhotos(form).then((ok) => { if (!ok) window.location.reload(); });
         }
+        if (form.hasAttribute('data-scope-form')) form.__gmgtSent = scopeState(form);
         const bodyReady = isMultipart ? shrinkPhotos(new FormData(form))
           : Promise.resolve(new URLSearchParams(new FormData(form)));
         return sendForm(bodyReady);

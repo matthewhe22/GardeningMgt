@@ -9,7 +9,7 @@
       <select name="status">
         <option value="">All</option>
         <% ['open','in_progress','resolved','closed'].forEach(s => { %>
-          <option value="<%= s %>" <%= status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+          <option value="<%= s %>" <%= status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
         <% }) %>
       </select>
     </label>
@@ -35,7 +35,7 @@
     <label>Priority
       <select name="priority">
         <% ['low','medium','high','urgent'].forEach(p => { %>
-          <option value="<%= p %>" <%= p === 'medium' ? 'selected' : '' %>><%= p %></option>
+          <option value="<%= p %>" <%= p === 'medium' ? 'selected' : '' %>><%= p[0].toUpperCase() + p.slice(1) %></option>
         <% }) %>
       </select>
     </label>

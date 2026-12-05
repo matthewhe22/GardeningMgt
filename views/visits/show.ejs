@@ -121,7 +121,9 @@
     <form method="post" action="/visits/<%= visit.id %>/invoice" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="btn btn-primary">🧾 Create &amp; send invoice ($<%= Number(visit.price_per_visit).toFixed(2) %>)</button></form>
     <% } %>
-    <% if (canApprove) { %>
+    <% if (canApprove && invoice && !['void', 'draft'].includes(invoice.status)) { %>
+    <p class="muted">To withdraw this approval, <% if (user.role === 'admin') { %><a href="/invoices/<%= invoice.id %>">void invoice <%= invoice.number %></a><% } else { %>ask the office to void invoice <%= invoice.number %><% } %> first.</p>
+    <% } else if (canApprove) { %>
     <form method="post" action="/visits/<%= visit.id %>/unapprove" class="inline" data-confirm="Withdraw payment approval? The job goes back to awaiting review and can be edited again."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="link-btn">Withdraw approval</button></form>
     <% } %>
@@ -357,7 +359,7 @@
           <form method="post" action="/tasks/<%= t.id %>/status" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
             <select name="status" data-autosubmit aria-label="Change task status" <%= (approved || (locked && !staff)) ? 'disabled' : '' %>>
               <% ['pending','in_progress','done','blocked'].forEach(s => { %>
-                <option value="<%= s %>" <%= t.status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+                <option value="<%= s %>" <%= t.status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
               <% }) %>
             </select>
           </form>
@@ -516,7 +518,7 @@
     <label>Status
       <select name="status">
         <% ['scheduled','in_progress','completed','skipped','cancelled'].forEach(s => { %>
-          <option value="<%= s %>" <%= visit.status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+          <option value="<%= s %>" <%= visit.status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
         <% }) %>
       </select>
     </label>

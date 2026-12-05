@@ -21,14 +21,14 @@
       <label>Status
         <select name="status">
           <% ['open','in_progress','resolved','closed'].forEach(s => { %>
-            <option value="<%= s %>" <%= issue.status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+            <option value="<%= s %>" <%= issue.status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
           <% }) %>
         </select>
       </label>
       <label>Priority
         <select name="priority">
           <% ['low','medium','high','urgent'].forEach(p => { %>
-            <option value="<%= p %>" <%= issue.priority === p ? 'selected' : '' %>><%= p %></option>
+            <option value="<%= p %>" <%= issue.priority === p ? 'selected' : '' %>><%= p[0].toUpperCase() + p.slice(1) %></option>
           <% }) %>
         </select>
       </label>

@@ -7,7 +7,7 @@
       <select name="status">
         <option value="">All</option>
         <% ['pending','in_progress','done','blocked'].forEach(s => { %>
-          <option value="<%= s %>" <%= status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+          <option value="<%= s %>" <%= status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
         <% }) %>
       </select>
     </label>
@@ -68,7 +68,7 @@
         <form method="post" action="/tasks/<%= t.id %>/status" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
           <select name="status" data-autosubmit aria-label="Change task status">
             <% ['pending','in_progress','done','blocked'].forEach(s => { %>
-              <option value="<%= s %>" <%= t.status === s ? 'selected' : '' %>><%= s.replace('_',' ') %></option>
+              <option value="<%= s %>" <%= t.status === s ? 'selected' : '' %>><%= s[0].toUpperCase() + s.slice(1).replace('_',' ') %></option>
             <% }) %>
           </select>
         </form>

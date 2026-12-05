@@ -36,12 +36,12 @@ router.post('/:id/read', asyncHandler(async (req, res) => {
 
 // Open the linked job: mark this notification read, then go to the visit.
 router.get('/:id/open', asyncHandler(async (req, res) => {
-  const n = await q1('SELECT visit_id FROM notifications WHERE id = $1 AND user_id = $2',
+  const n = await q1('SELECT visit_id, issue_id FROM notifications WHERE id = $1 AND user_id = $2',
     [Number(req.params.id), req.user.id]);
   if (!n) return res.redirect('/notifications');
   await q('UPDATE notifications SET read_at = now() WHERE id = $1 AND user_id = $2 AND read_at IS NULL',
     [Number(req.params.id), req.user.id]);
-  res.redirect(n.visit_id ? `/visits/${n.visit_id}` : '/notifications');
+  res.redirect(n.issue_id ? `/issues/${n.issue_id}` : n.visit_id ? `/visits/${n.visit_id}` : '/notifications');
 }));
 
 module.exports = router;

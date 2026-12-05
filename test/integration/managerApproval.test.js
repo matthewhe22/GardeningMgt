@@ -268,7 +268,9 @@ test('OC manager: sees and approves only their own sites; approval invoices', { 
     assert.strictEqual(mail.attachments[0].contentType, 'application/pdf');
 
     const page = await m1.agent.get(`/review/${v.id}`);
-    assert.match(page.text, /Withdraw approval/);
+    // Invoiced: no Withdraw link that would only be refused; it says what to do instead.
+    assert.doesNotMatch(page.text, />Withdraw approval</);
+    assert.match(page.text, /ask the office to void invoice INV-/);
     assert.strictEqual((await m1.agent.get(`/invoices/${inv.id}/pdf`)).headers['content-type'], 'application/pdf');
     assert.strictEqual((await m1.agent.get(`/invoices/${inv.id}`)).status, 403, 'managers only get the PDF');
   });

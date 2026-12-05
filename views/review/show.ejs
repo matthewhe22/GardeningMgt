@@ -44,8 +44,12 @@
     <form method="post" action="/visits/<%= job.id %>/invoice" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="btn btn-primary">🧾 Create &amp; send invoice ($<%= Number(job.price_per_visit).toFixed(2) %>)</button></form>
     <% } %>
+    <% if (liveInvoice && job.invoice_status !== 'draft') { %>
+    <p class="muted">To withdraw this approval, ask the office to void invoice <%= job.invoice_number %> first.</p>
+    <% } else { %>
     <form method="post" action="/visits/<%= job.id %>/unapprove" class="inline" data-confirm="Withdraw your approval? The job goes back to awaiting review."><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %>
       <button class="link-btn">Withdraw approval</button></form>
+    <% } %>
   <% } else if (job.status === 'completed') { %>
     <h2>🔎 Review this job</h2>
     <p><% if (checks.length) { %>Scope: <strong><%= checks.filter(c => c.done).length %>/<%= checks.length %></strong> done<% if (unresolved) { %>, <strong><%= unresolved %></strong> unticked without a comment<% } %> · <% } %>

@@ -500,7 +500,7 @@ function ensureCriticalSchema() {
 
 // Bump when SCHEMA or the migrations below change, so existing databases
 // re-run the DDL exactly once instead of on every serverless cold start.
-const SCHEMA_VERSION = '22';
+const SCHEMA_VERSION = '23';
 
 /**
  * Numeric, forward-only comparison of a stored schema_version against this
@@ -656,6 +656,8 @@ async function migrateWith(db) {
   await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee NUMERIC(10,2)');
   await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee_synced_at TIMESTAMP');
   await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS piq_fee_note TEXT');
+  // Notifications about an issue (reported, assigned, resolved) link to it.
+  await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS issue_id INTEGER REFERENCES issues(id) ON DELETE CASCADE');
   // Prices set before sources were tracked were typed in by an admin.
   await db.query("UPDATE jobs SET fee_source = 'manual' WHERE gardening_fee IS NOT NULL AND fee_source IS NULL");
   await db.query(`

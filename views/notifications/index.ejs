@@ -8,12 +8,12 @@
 <div class="card">
   <% notifications.forEach(n => { %>
     <div class="notification <%= n.read_at ? '' : 'unread' %>">
-      <span class="tag tag-<%= n.type === 'job_summary' ? 'supervisor' : 'gardener' %>"><%= n.type.replace('_',' ') %></span>
+      <span class="tag tag-<%= n.type === 'job_summary' ? 'supervisor' : n.type === 'issue' ? 'admin' : 'gardener' %>"><%= n.type.replace('_',' ') %></span>
       <%= n.message %>
       <br><span class="muted"><%= fmtDateTime(n.created_at) %></span>
-      <% if (n.visit_id || !n.read_at) { %>
+      <% if (n.visit_id || n.issue_id || !n.read_at) { %>
       <div class="notification-actions">
-        <% if (n.visit_id) { %><a class="btn btn-sm" href="/notifications/<%= n.id %>/open">View job</a><% } %>
+        <% if (n.issue_id) { %><a class="btn btn-sm" href="/notifications/<%= n.id %>/open">View issue</a><% } else if (n.visit_id) { %><a class="btn btn-sm" href="/notifications/<%= n.id %>/open">View job</a><% } %>
         <% if (!n.read_at) { %>
           <form method="post" action="/notifications/<%= n.id %>/read" class="inline"><% if (locals.csrfToken) { %><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% } %><button class="btn btn-sm">Mark read</button></form>
         <% } %>
