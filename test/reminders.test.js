@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { sendRemindersForDateWith } = require('../src/reminders');
+const { sendRemindersForDateWith, digestFor } = require('../src/reminders');
 
 /**
  * Fake DB + notify dependencies for sendRemindersForDateWith. Mimics db.js's
@@ -137,4 +137,35 @@ test('a crash between claim and final commit leaves visits reclaimable, not lost
   assert.strictEqual(count, 1);
   assert.ok(retryCalls.txQueries.some((c) => /^\s*UPDATE visits/i.test(c.sql)));
   assert.strictEqual(retryCalls.committed, true);
+});
+
+test('sends one digest per gardener, not one email/SMS per visit', async () => {
+  // Three visits for gardener 7, one for gardener 8.
+  const mine = (n) => ({ ...SAMPLE_ROW(n), gardener_id: 7, gardener_phone: '+15557', gardener_email: 'g7@example.com' });
+  const claimedRows = [mine(1), mine(2), mine(3), SAMPLE_ROW(4)];
+  const { deps, calls } = fakeDeps({ claimedRows });
+  const count = await sendRemindersForDateWith(deps, '2026-07-04');
+  assert.strictEqual(count, 4); // every visit is still reminded (in-app + reminder_sent_at)
+  const emails = calls.sends.filter((c) => c.type === 'email');
+  const sms = calls.sends.filter((c) => c.type === 'sms');
+  assert.strictEqual(emails.length, 2);
+  assert.strictEqual(sms.length, 2);
+  const g7 = emails.find((c) => c.args[0] === 'g7@example.com');
+  assert.strictEqual(g7.args[1], '3 visits on 2026-07-04');
+  assert.match(g7.args[2], /1\. Site 1, Addr 1\n2\. Site 2, Addr 2\n3\. Site 3, Addr 3/);
+  const g4 = emails.find((c) => c.args[0] === 'g4@example.com');
+  assert.strictEqual(g4.args[1], 'Visit reminder');
+  assert.strictEqual(g4.args[2], 'Reminder: visit Site 4, Addr 4 on 2026-07-04');
+  // In-app notifications stay one per visit, linked to each visit.
+  const insertCall = calls.txQueries.find((c) => /^\s*INSERT INTO notifications/i.test(c.sql));
+  assert.strictEqual(insertCall.params.length, 4 * 3);
+});
+
+test('SMS digest stays short for a large day and says how many are left out', () => {
+  const visits = Array.from({ length: 86 }, (_, i) => ({ property_name: `Owners Corporation Site ${i + 1}`, address: 'x' }));
+  const { sms, subject } = digestFor(visits, '2026-12-12');
+  assert.strictEqual(subject, '86 visits on 2026-12-12');
+  assert.ok(sms.length <= 460, `sms too long: ${sms.length}`);
+  assert.match(sms, /^Reminder: 86 visits on 2026-12-12: Owners Corporation Site 1, /);
+  assert.match(sms, / \+\d+ more$/);
 });

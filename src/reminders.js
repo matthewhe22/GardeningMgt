@@ -3,6 +3,39 @@ const { logActivity } = require('./activity');
 const { today: businessToday } = require('./time');
 const { sendSms, sendEmail } = require('./notify');
 
+/** Longest SMS digest we send (~3 concatenated SMS segments). */
+const SMS_MAX = 450;
+
+/**
+ * Build the SMS + email digest for one gardener's visits on `date`.
+ * A single visit keeps the original one-line wording; several are listed.
+ * @param {Array<{property_name: string, address: string, time_window?: string|null}>} visits
+ * @param {string} date
+ * @returns {{subject: string, text: string, sms: string}}
+ */
+function digestFor(visits, date) {
+  const line = (v) => `${v.property_name}, ${v.address}${v.time_window ? ` (${v.time_window})` : ''}`;
+  if (visits.length === 1) {
+    const msg = `Reminder: visit ${line(visits[0])} on ${date}`;
+    return { subject: 'Visit reminder', text: msg, sms: msg };
+  }
+  const head = `Reminder: ${visits.length} visits on ${date}`;
+  const text = `${head}:\n\n${visits.map((v, i) => `${i + 1}. ${line(v)}`).join('\n')}`;
+  // SMS: list site names until the length budget runs out, then "+N more".
+  let sms = `${head}: `;
+  let shown = 0;
+  for (const v of visits) {
+    const sep = shown ? ', ' : '';
+    const rest = visits.length - shown - 1;
+    const tail = rest ? ` +${rest} more` : '';
+    if ((sms + sep + v.property_name + tail).length > SMS_MAX && shown) break;
+    sms += sep + v.property_name;
+    shown++;
+  }
+  if (shown < visits.length) sms += ` +${visits.length - shown} more`;
+  return { subject: `${visits.length} visits on ${date}`, text, sms };
+}
+
 /**
  * Core implementation of sendRemindersForDate with every I/O dependency
  * passed in explicitly, so the concurrent-send behavior and the query shapes
@@ -52,6 +85,7 @@ async function sendRemindersForDateWith(deps, date, opts = {}) {
        JOIN users u ON u.id = v.gardener_id AND u.active
        WHERE v.scheduled_date = $1 AND v.status = 'scheduled' AND v.gardener_id IS NOT NULL
          AND ($2 OR v.reminder_sent_at IS NULL)
+       ORDER BY v.gardener_id, v.time_window NULLS LAST, p.name
        FOR UPDATE OF v SKIP LOCKED`,
       [date, force]
     );
@@ -66,13 +100,20 @@ async function sendRemindersForDateWith(deps, date, opts = {}) {
     await tx.q(`INSERT INTO notifications (user_id, visit_id, type, message) VALUES ${values}`, params);
 
     // Best-effort external delivery; no-ops unless a provider is configured.
-    // Every send is independent (and each already swallows its own errors), so
-    // fire them all concurrently instead of one gardener at a time — a busy
-    // day's worth of visits was otherwise slow enough to risk a serverless
-    // request timeout partway through.
-    await Promise.all(claimed.flatMap((v) => {
-      const msg = msgFor(v);
-      return [sendSms(v.gardener_phone, msg), sendEmail(v.gardener_email, 'Visit reminder', msg)];
+    // One digest per gardener (one SMS + one email listing all their visits
+    // for the day), not one per visit — a gardener with 86 monthly sites due
+    // on the same date otherwise got 86 separate emails. Every digest is
+    // independent (and each send already swallows its own errors), so fire
+    // them all concurrently to stay well inside a serverless request timeout.
+    const byGardener = new Map();
+    for (const v of claimed) {
+      if (!byGardener.has(v.gardener_id)) byGardener.set(v.gardener_id, []);
+      byGardener.get(v.gardener_id).push(v);
+    }
+    await Promise.all([...byGardener.values()].flatMap((visits) => {
+      const d = digestFor(visits, date);
+      const { gardener_phone: phone, gardener_email: email } = visits[0];
+      return [sendSms(phone, d.sms), sendEmail(email, d.subject, d.text)];
     }));
 
     // Only now — after the notification insert and the external sends have
@@ -187,5 +228,5 @@ function startReminderScheduler() {
 }
 
 module.exports = {
-  sendRemindersForDate, sendRemindersForDateWith, backfillSchedules, pruneOldRecords, startReminderScheduler,
+  sendRemindersForDate, sendRemindersForDateWith, digestFor, backfillSchedules, pruneOldRecords, startReminderScheduler,
 };
